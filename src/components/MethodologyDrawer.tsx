@@ -1,0 +1,215 @@
+/**
+ * Discloses NeuroPulse's local processing, model limits, and wellness framing;
+ * it contains no telemetry and presents the disclosure in a client-side drawer.
+ */
+"use client";
+
+import React from "react";
+import { X, BookOpen, Cpu, Eye, HeartPulse, ShieldCheck } from "lucide-react";
+
+interface MethodologyDrawerProps {
+  open: boolean;
+  onClose: () => void;
+}
+
+export function MethodologyDrawer({ open, onClose }: MethodologyDrawerProps) {
+  if (!open) return null;
+
+  return (
+    <div className="fixed inset-0 z-50 flex justify-end bg-black/70 backdrop-blur-sm">
+      <div className="relative h-full w-full max-w-xl overflow-y-auto border-l border-slate-800 bg-[#0b1120] p-6 shadow-2xl">
+        <div className="flex items-center justify-between border-b border-slate-800 pb-4">
+          <div className="flex items-center gap-2.5">
+            <BookOpen className="h-5 w-5 text-sky-400" />
+            <h2 className="text-base font-semibold text-slate-100">
+              NeuroPulse Scientific Methodology & Architecture
+            </h2>
+          </div>
+          <button
+            onClick={onClose}
+            aria-label="Close methodology drawer"
+            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div className="mt-5 space-y-5 text-xs leading-relaxed text-slate-300">
+          <section className="rounded-xl border border-emerald-500/25 bg-emerald-500/5 p-4">
+            <div className="flex items-center gap-2 font-semibold text-emerald-300">
+              <ShieldCheck className="h-4 w-4" />
+              Zero-Server Privacy & Non-Diagnostic Framing
+            </div>
+            <p className="mt-1.5 text-slate-300">
+              All MediaPipe WebAssembly landmarking, Web Worker signal processing,
+              and TensorFlow.js inference run 100% locally in browser memory. No
+              webcam frames, facial meshes, or physiological metrics are ever
+              transmitted over the network. NeuroPulse is an educational wellness
+              and cognitive-load biofeedback tool, not a medical diagnostic device.
+            </p>
+          </section>
+
+          <section className="space-y-2">
+            <div className="flex items-center gap-2 font-semibold text-sky-300">
+              <HeartPulse className="h-4 w-4" />
+              1. POS Remote Photoplethysmography (rPPG) Optics
+            </div>
+            <p>
+              Subtle arterial blood volume pulses alter hemoglobin light absorption
+              in facial capillaries—strongest in the green spectrum (~540 nm),
+              weaker in blue and red. Using MediaPipe&apos;s 478-landmark mesh, we
+              mask the upper forehead and left/right malar cheeks and apply YCbCr
+              chrominance filtering (<code>Cb ∈ [77,127], Cr ∈ [133,173]</code>)
+              to reject hair and background pixels.
+            </p>
+            <div className="rounded-lg border border-slate-800 bg-[#060911] p-3 font-mono text-[11px] text-slate-300">
+              Cₙ(t) = C(t)/μ(C) − 1 &nbsp;(l = 1.6s window)
+              <br />
+              S₁ = Gₙ − Bₙ &nbsp;|&nbsp; S₂ = Gₙ + Bₙ − 2Rₙ
+              <br />
+              P(t) = S₁ + (σ(S₁)/σ(S₂)) · S₂
+            </div>
+            <p className="text-slate-400">
+              The POS projection (Wang et al., <em>IEEE TBME</em> 2017) cancels
+              common-mode specular reflections and ambient flicker. A zero-phase
+              2nd-order Butterworth bandpass filter (0.75–3.0 Hz, 45–180 BPM)
+              isolates the BVP waveform before a 1024-point Hann-windowed FFT
+              extracts dominant BPM and Spectral Quality Index (SQI).
+            </p>
+            <p className="text-slate-400">
+              An adaptive tracker runs locally in the signal-processing worker.
+              It checks signal quality and agreement between spectral BPM and
+              beat-to-beat intervals, weights each facial ROI using visibility
+              and spectral SNR, and waits for a new quality lock after sudden
+              landmark motion. Its session estimate stays in memory; low-quality
+              windows do not replace it.
+            </p>
+          </section>
+
+          <section className="space-y-2">
+            <div className="flex items-center gap-2 font-semibold text-emerald-300">
+              <HeartPulse className="h-4 w-4" />
+              2. Polyvagal HRV (RMSSD) & 0.1 Hz Resonance Breathing
+            </div>
+            <p>
+              Adaptive systolic peak detection with parabolic sub-sample timing
+              refinement extracts beat-to-beat Inter-Beat Intervals (IBIs) and
+              rejects isolated intervals more than 25% from their rolling local
+              median. Root Mean Square of
+              Successive Differences (<strong>RMSSD</strong>) isolates rapid
+              parasympathetic-related variability and is used here only as a
+              rough, non-diagnostic wellness proxy. The breathing exercise
+              compares a 10-second pre-break median with a post-break median
+              only while the signal gate passes. Its 0–100 score is a descriptive
+              within-session change, not proof that stress was reduced or that
+              vagal recovery occurred.
+            </p>
+          </section>
+
+          <section className="space-y-2">
+            <div className="flex items-center gap-2 font-semibold text-amber-300">
+              <Eye className="h-4 w-4" />
+              3. Ocular Cognitive Load & PERCLOS Fatigue Thresholds
+            </div>
+            <p>
+              MediaPipe <code>eyeBlinkLeft</code> / <code>eyeBlinkRight</code>{" "}
+              blendshapes and 3D facial transformation matrices track:
+            </p>
+            <ul className="list-disc space-y-1 pl-5 text-slate-300">
+              <li>
+                <strong>PERCLOS:</strong> Percentage of a rolling 30-second
+                window where eyelids are &gt;80% closed (industry drowsiness
+                benchmark &gt;15–20%).
+              </li>
+              <li>
+                <strong>Blink Rate &amp; Duration:</strong> Sympathetic cognitive
+                load suppresses spontaneous blinking (&lt;10/min), whereas neural
+                fatigue increases blink duration (&gt;250 ms) and micro-nodding.
+              </li>
+              <li>
+                <strong>Gaze / Head Pose Variance:</strong> Rolling pitch/yaw and
+                ocular drift instability.
+              </li>
+            </ul>
+          </section>
+
+          <section className="space-y-2">
+            <div className="flex items-center gap-2 font-semibold text-purple-300">
+              <Cpu className="h-4 w-4" />
+              4. TensorFlow.js Neuro-Cognitive Classifier & Literature Citations
+            </div>
+            <p>
+              A sequential <code>tf.layers</code> MLP (<code>[6] → 12 ReLU → 3
+              Softmax</code>) classifies{" "}
+              <code>[BPM, RMSSD, SQI, BlinkRate, PERCLOS, GazeVariance]</code>{" "}
+              into <em>Focused / Optimal Flow</em>, <em>High Cognitive Load /
+              Sympathetic Stress</em>, or <em>Neural Fatigue / Vigilance Decay</em>
+              , with real-time perturbation feature-importance attributions.
+            </p>
+            <p className="text-slate-400">
+              The shipped network has hand-set illustrative weights; it was not
+              trained on student data and has not been clinically or
+              demographically validated. A 30-second resting calibration
+              re-centers HR, RMSSD, and blink-rate inputs using local medians.
+              The Cognitive Strain Index is 100 × (stress + fatigue
+              probabilities), not a diagnosis. UBFC-Phys and DROZY informed
+              feature/method exploration only; they are not loaded or used to
+              train this runtime model.
+            </p>
+            <p className="text-slate-400">
+              <strong>Validation &amp; signal equity:</strong> The benchmark
+              panel compares a user-entered reference pulse rate with the live
+              estimate, reports gate-qualified MAE by measured luma band, and
+              exports only after an explicit local CSV download. Spectral SNR
+              and the luma/SQI gates are prototype measures, not validated
+              thresholds. Multi-ROI selection and POS normalization can reduce
+              visibility and common-mode illumination artifacts; they do not
+              establish equal accuracy across skin tones or camera conditions.
+              Benchmark rows remain in page memory until closed or exported.
+            </p>
+            <p className="text-slate-400">
+              <strong>AI/SI disclosure:</strong> MediaPipe FaceLandmarker
+              performs browser-side face landmarking; TensorFlow.js runs the
+              small classifier on-device; GitHub Copilot was used for planning
+              and coding assistance, with project changes reviewed and tested.
+              No remote AI inference service is used. Camera frames and
+              biometric signals are not uploaded.
+            </p>
+            <ul className="list-disc space-y-1 pl-5 text-sky-300">
+              <li>
+                <a
+                  href="https://developers.google.com/mediapipe/solutions/vision/face_landmarker/web_js"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="underline"
+                >
+                  MediaPipe Face Landmarker for Web
+                </a>
+              </li>
+              <li>
+                <a
+                  href="https://www.tensorflow.org/js"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="underline"
+                >
+                  TensorFlow.js
+                </a>
+              </li>
+              <li>
+                <a
+                  href="https://docs.github.com/en/copilot/about-github-copilot/what-is-github-copilot"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="underline"
+                >
+                  GitHub Copilot
+                </a>
+              </li>
+            </ul>
+          </section>
+        </div>
+      </div>
+    </div>
+  );
+}

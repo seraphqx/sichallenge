@@ -1,0 +1,335 @@
+/**
+ * Verifies local rPPG, motion-quality gates, multi-ROI fusion, and beat cleanup
+ * against deterministic synthetic samples; fixtures are generated in memory.
+ */
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import {
+  AdaptiveBpmTracker,
+  analyzeSpectrum,
+  assessSignalGate,
+  bandpassButterworthZeroPhase,
+  computePOS,
+  estimateSnrDb,
+  getLightingCondition,
+  processMultiRoiRppgWindow,
+  processRppgWindow,
+  rejectIbiOutliers,
+} from "../dsp.ts";
+import { generateSyntheticWindow } from "../synthetic.ts";
+import type { RgbSample } from "../../types/neuropulse.ts";
+
+describe("NeuroPulse DSP Pipeline", () => {
+  it("rejects isolated IBI artifacts using a local rolling neighborhood", () => {
+    const accepted = rejectIbiOutliers([800, 810, 805, 1030, 795, 802, 808]);
+    assert.deepEqual(accepted, [800, 810, 805, 795, 802, 808]);
+    assert.deepEqual(rejectIbiOutliers([800, Number.NaN, 1400, 820]), [800, 820]);
+  });
+
+  it("recovers exact 72 BPM from synthetic pulse with uneven frame timestamps and specular drift", () => {
+    const samples: RgbSample[] = [];
+    const bpmTarget = 72;
+    const freqHz = bpmTarget / 60; // 1.2 Hz
+    let t = 1000;
+
+    // 10 seconds with slight frame jitter (+/- 6ms) and strong 0.45 Hz common-mode illumination drift
+    for (let i = 0; i < 305; i++) {
+      const jitter = ((i % 5) - 2) * 2.5;
+      t += 33.33 + jitter;
+      const tSec = t / 1000;
+      const pulse = Math.sin(2 * Math.PI * freqHz * tSec);
+      const commonNoise = 0.035 * Math.sin(2 * Math.PI * 0.45 * tSec);
+
+      samples.push({
+        timestamp: t,
+        r: 175 * (1 + commonNoise + 0.002 * pulse),
+        g: 138 * (1 + commonNoise + 0.009 * pulse),
+        b: 112 * (1 + commonNoise + 0.004 * pulse),
+      });
+    }
+
+    const telemetry = processRppgWindow(samples);
+    assert.ok(
+      Math.abs(telemetry.bpm - 72) <= 1.2,
+      `Expected ~72 BPM, got ${telemetry.bpm}`
+    );
+    assert.ok(
+      telemetry.sqi >= 0.65,
+      `Expected high SQI >= 0.65, got ${telemetry.sqi}`
+    );
+    assert.equal(telemetry.signalQuality, "LOCKED");
+    assert.ok(telemetry.ibiList.length >= 9, "Expected >= 9 IBIs in 10s window");
+  });
+
+  it("extracts accurate RMSSD from a modulated 72 BPM signal with known IBI variation", () => {
+    // Construct a pulse wave with alternating IBIs of 800 ms and 860 ms (successive diff = 60 ms -> RMSSD = 60 ms)
+    const beatTimesMs: number[] = [0];
+    let current = 0;
+    for (let i = 0; i < 14; i++) {
+      const ibi = i % 2 === 0 ? 800 : 860;
+      current += ibi;
+      beatTimesMs.push(current);
+    }
+
+    const samples: RgbSample[] = [];
+    const totalMs = 10_000;
+    for (let t = 0; t <= totalMs; t += 1000 / 30) {
+      // Find phase within current beat interval
+      let beatIdx = 0;
+      while (beatIdx < beatTimesMs.length - 1 && beatTimesMs[beatIdx + 1] <= t) {
+        beatIdx++;
+      }
+      const t0 = beatTimesMs[beatIdx];
+      const t1 = beatTimesMs[Math.min(beatIdx + 1, beatTimesMs.length - 1)];
+      const phase = t1 > t0 ? (t - t0) / (t1 - t0) : 0;
+      // Peak at beat boundary (phase = 0) so successive peak-to-peak IBIs alternate 800ms / 860ms
+      const pulse = Math.cos(2 * Math.PI * phase);
+      samples.push({
+        timestamp: 5000 + t,
+        r: 170 * (1 + 0.002 * pulse),
+        g: 135 * (1 + 0.009 * pulse),
+        b: 110 * (1 + 0.004 * pulse),
+      });
+    }
+
+    const telemetry = processRppgWindow(samples);
+    assert.ok(
+      Math.abs(telemetry.bpm - 72.3) <= 2.0,
+      `Expected ~72.3 BPM, got ${telemetry.bpm}`
+    );
+    assert.ok(
+      telemetry.rmssd >= 40 && telemetry.rmssd <= 72,
+      `Expected RMSSD in physiological range [40, 72] ms for 60ms alternating beat shifts, got ${telemetry.rmssd} ms`
+    );
+  });
+
+  it("isolates 1.5 Hz (90 BPM) cardiac signal via POS + Butterworth + FFT", () => {
+    const fs = 30;
+    const n = 300;
+    const r: number[] = [];
+    const g: number[] = [];
+    const b: number[] = [];
+
+    for (let i = 0; i < n; i++) {
+      const t = i / fs;
+      const cardiac = Math.sin(2 * Math.PI * 1.5 * t);
+      const flicker = 0.05 * Math.sin(2 * Math.PI * 2.4 * t); // common-mode artifact inside band!
+      r.push(180 * (1 + flicker + 0.002 * cardiac));
+      g.push(140 * (1 + flicker + 0.01 * cardiac));
+      b.push(115 * (1 + flicker + 0.004 * cardiac));
+    }
+
+    const pos = computePOS(r, g, b, fs);
+    const filtered = bandpassButterworthZeroPhase(pos, fs);
+    const spec = analyzeSpectrum(filtered, fs);
+
+    assert.ok(
+      Math.abs(spec.bpm - 90) <= 1.2,
+      `Expected 90 BPM after POS common-mode cancellation, got ${spec.bpm}`
+    );
+    assert.ok(spec.sqi > 0.7, `Expected SQI > 0.7, got ${spec.sqi}`);
+  });
+
+  it("differentiates synthetic Calm vs Exam Stress presets physiologically", () => {
+    const calmWindow = generateSyntheticWindow("calm", 10_000, 30);
+    const stressWindow = generateSyntheticWindow("stress", 10_000, 30);
+
+    const calmTelemetry = processRppgWindow(calmWindow);
+    const stressTelemetry = processRppgWindow(stressWindow);
+
+    assert.ok(
+      Math.abs(calmTelemetry.bpm - 66) <= 2.5,
+      `Calm BPM expected ~66, got ${calmTelemetry.bpm}`
+    );
+    assert.ok(
+      Math.abs(stressTelemetry.bpm - 102) <= 2.5,
+      `Stress BPM expected ~102, got ${stressTelemetry.bpm}`
+    );
+    assert.ok(
+      calmTelemetry.rmssd > stressTelemetry.rmssd + 20,
+      `Expected Calm RMSSD (${calmTelemetry.rmssd}) >> Stress RMSSD (${stressTelemetry.rmssd})`
+    );
+    assert.ok(
+      calmTelemetry.vagalToneScore > stressTelemetry.vagalToneScore + 25,
+      `Expected Calm Vagal Score (${calmTelemetry.vagalToneScore}) >> Stress (${stressTelemetry.vagalToneScore})`
+    );
+  });
+
+  it("recovers true 78 BPM in dim lighting (low luma + 1/f sensor drift)", () => {
+    const samples: RgbSample[] = [];
+    const bpmTarget = 78;
+    const freqHz = bpmTarget / 60; // 1.30 Hz
+    const fs = 30;
+
+    for (let i = 0; i < 300; i++) {
+      const tSec = i / fs;
+      // Realistic cardiac BVP with dicrotic 2nd harmonic
+      const pulse =
+        0.78 * Math.sin(2 * Math.PI * freqHz * tSec) +
+        0.28 * Math.sin(2 * Math.PI * (2 * freqHz) * tSec - 0.5);
+      // Low-frequency 1/f camera gain drift near 0.78 Hz (47 BPM)
+      const lowFreqDrift = 0.014 * Math.sin(2 * Math.PI * 0.78 * tSec);
+      // Small deterministic sensor shot noise
+      const shotNoiseG = ((i * 7) % 5 - 2) * 0.015;
+
+      samples.push({
+        timestamp: 2000 + (i * 1000) / fs,
+        r: 24 * (1 + lowFreqDrift + 0.002 * pulse),
+        g: 22 * (1 + lowFreqDrift + 0.009 * pulse) + shotNoiseG,
+        b: 20 * (1 + lowFreqDrift + 0.004 * pulse),
+      });
+    }
+
+    const telemetry = processRppgWindow(samples);
+    assert.ok(
+      Math.abs(telemetry.bpm - 78) <= 3.0,
+      `Expected ~78 BPM in dim light despite 0.78 Hz drift, got ${telemetry.bpm}`
+    );
+  });
+
+  it("maintains accurate BPM via multi-ROI fusion when turned off-angle with an occluded cheek", () => {
+    const samples: RgbSample[] = [];
+    const freqHz = 75 / 60; // 1.25 Hz (75 BPM)
+    const fs = 30;
+
+    for (let i = 0; i < 300; i++) {
+      const tSec = i / fs;
+      const pulse =
+        0.8 * Math.sin(2 * Math.PI * freqHz * tSec) +
+        0.25 * Math.sin(2 * Math.PI * (2 * freqHz) * tSec - 0.4);
+
+      // Forehead has clean signal at medium luminance
+      const fh = {
+        r: 150 * (1 + 0.002 * pulse),
+        g: 120 * (1 + 0.009 * pulse),
+        b: 98 * (1 + 0.004 * pulse),
+        weight: 0.9,
+      };
+      // Camera-facing right cheek has different Lambertian shading angle & brightness
+      const rc = {
+        r: 92 * (1 + 0.002 * pulse),
+        g: 74 * (1 + 0.009 * pulse),
+        b: 61 * (1 + 0.004 * pulse),
+        weight: 0.75,
+      };
+      // Far left cheek is foreshortened / contaminated with motion noise & low weight
+      const noise = 0.04 * Math.sin(2 * Math.PI * 0.85 * tSec);
+      const lc = {
+        r: 45 * (1 + noise),
+        g: 42 * (1 - noise),
+        b: 40 * (1 + 0.5 * noise),
+        weight: 0.1,
+      };
+
+      samples.push({
+        timestamp: 4000 + (i * 1000) / fs,
+        r: (fh.r * fh.weight + rc.r * rc.weight) / (fh.weight + rc.weight),
+        g: (fh.g * fh.weight + rc.g * rc.weight) / (fh.weight + rc.weight),
+        b: (fh.b * fh.weight + rc.b * rc.weight) / (fh.weight + rc.weight),
+        rois: {
+          forehead: fh,
+          rightCheek: rc,
+          leftCheek: lc,
+        },
+      });
+    }
+
+    const telemetry = processMultiRoiRppgWindow(samples);
+    assert.ok(
+      Math.abs(telemetry.bpm - 75) <= 2.0,
+      `Expected ~75 BPM from angled multi-ROI fusion, got ${telemetry.bpm}`
+    );
+    assert.equal(telemetry.signalQuality, "LOCKED");
+    const roiMix = telemetry.roiContributionWeights;
+    assert.ok(roiMix);
+    assert.ok(roiMix.forehead + roiMix.rightCheek > 0.5);
+    assert.equal(roiMix.leftCheek, 0);
+  });
+
+  it("holds an isolated spectral spike and adapts to a sustained, corroborated rate change", () => {
+    const baseline = processRppgWindow(
+      generateSyntheticWindow("calm", 10_000, 30)
+    );
+    const tracker = new AdaptiveBpmTracker();
+    tracker.update(baseline);
+    tracker.update(baseline);
+    const initial = tracker.update(baseline);
+    assert.ok(Math.abs(initial.bpm - 66) <= 2.5);
+
+    const spike = tracker.update({
+      ...baseline,
+      bpm: 160,
+      ibiList: Array(8).fill(909),
+    });
+    assert.ok(
+      Math.abs(spike.bpm - initial.bpm) < 1,
+      `An unsupported spectral spike should be held, got ${spike.bpm}`
+    );
+
+    let adapted = spike;
+    const sustainedChange = {
+      ...baseline,
+      bpm: 120,
+      ibiList: Array(8).fill(500),
+    };
+    for (let i = 0; i < 4; i++) {
+      adapted = tracker.update(sustainedChange);
+    }
+    assert.ok(
+      adapted.bpm > 85 && adapted.bpm < 120,
+      `Expected a smoothed adaptation toward 120 BPM, got ${adapted.bpm}`
+    );
+  });
+
+  it("does not display out-of-range or poor-quality readings as new heart rates", () => {
+    const baseline = processRppgWindow(
+      generateSyntheticWindow("calm", 10_000, 30)
+    );
+    const tracker = new AdaptiveBpmTracker();
+    tracker.update(baseline);
+    tracker.update(baseline);
+    const initial = tracker.update(baseline);
+    const invalid = tracker.update({
+      ...baseline,
+      bpm: 240,
+      signalQuality: "POOR",
+    });
+
+    assert.equal(invalid.bpm, initial.bpm);
+    assert.equal(invalid.signalQuality, "POOR");
+  });
+
+  it("reports spectral SNR and explains failed lighting/signal gates", () => {
+    const telemetry = processRppgWindow(
+      generateSyntheticWindow("calm", 10_000, 30)
+    );
+    const ocular = {
+      faceDetected: true,
+      ambientLuma: 128,
+    };
+
+    assert.ok((estimateSnrDb(telemetry.spectrum) ?? -Infinity) >= 3);
+    assert.equal(getLightingCondition(40), "dim");
+    assert.equal(getLightingCondition(128), "typical");
+    assert.equal(getLightingCondition(220), "bright");
+    assert.equal(assessSignalGate(telemetry, ocular).passed, true);
+    assert.match(
+      assessSignalGate(telemetry, { ...ocular, ambientLuma: 30 }).reason,
+      /Lighting/
+    );
+    assert.match(
+      assessSignalGate(
+        { ...telemetry, signalQuality: "POOR" },
+        ocular
+      ).reason,
+      /DSP quality/
+    );
+    assert.match(
+      assessSignalGate(
+        { ...telemetry, stabilizing: true },
+        ocular
+      ).reason,
+      /Stabilizing/
+    );
+  });
+});
