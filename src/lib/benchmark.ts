@@ -1,6 +1,11 @@
+/**
+ * Aggregates local reference-vitals trials and serializes explicit CSV exports;
+ * it contains numeric research observations only and performs no network calls.
+ */
 import type { SignalQualityLevel } from "@/types/neuropulse";
 
 export type LightingCondition = "dim" | "typical" | "bright";
+export type SkinToneCategory = "I" | "II" | "III" | "IV" | "V" | "VI";
 
 export interface BenchmarkMeasurement {
   timestamp: number;
@@ -14,6 +19,7 @@ export interface BenchmarkMeasurement {
   sqi: number;
   snrDb: number | null;
   ambientLuma: number;
+  skinToneCategory?: SkinToneCategory | null;
 }
 
 export interface BenchmarkSummary {
@@ -24,7 +30,22 @@ export interface BenchmarkSummary {
   meanSnrDb: number | null;
 }
 
+export interface SkinToneBenchmarkSummary {
+  skinToneCategory: SkinToneCategory;
+  attempts: number;
+  qualifiedSamples: number;
+  meanAbsoluteErrorBpm: number | null;
+}
+
 const CONDITIONS: LightingCondition[] = ["dim", "typical", "bright"];
+const SKIN_TONE_CATEGORIES: SkinToneCategory[] = [
+  "I",
+  "II",
+  "III",
+  "IV",
+  "V",
+  "VI",
+];
 
 export function summarizeBenchmark(
   measurements: readonly BenchmarkMeasurement[]
@@ -69,6 +90,36 @@ export function summarizeBenchmark(
   });
 }
 
+export function summarizeBenchmarkBySkinTone(
+  measurements: readonly BenchmarkMeasurement[]
+): SkinToneBenchmarkSummary[] {
+  return SKIN_TONE_CATEGORIES.map((skinToneCategory) => {
+    const group = measurements.filter(
+      (measurement) => measurement.skinToneCategory === skinToneCategory
+    );
+    const qualified = group.filter(
+      (measurement) => measurement.absoluteErrorBpm !== null
+    );
+    return {
+      skinToneCategory,
+      attempts: group.length,
+      qualifiedSamples: qualified.length,
+      meanAbsoluteErrorBpm:
+        qualified.length === 0
+          ? null
+          : Number(
+              (
+                qualified.reduce(
+                  (sum, measurement) =>
+                    sum + (measurement.absoluteErrorBpm ?? 0),
+                  0
+                ) / qualified.length
+              ).toFixed(2)
+            ),
+    };
+  });
+}
+
 function escapeCsv(value: string | number | boolean | null): string {
   const text = value === null ? "" : String(value);
   return /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
@@ -89,6 +140,7 @@ export function serializeBenchmarkCsv(
     "sqi",
     "snr_db",
     "ambient_luma",
+    "skin_tone_fitzpatrick",
   ];
   const rows = measurements.map((measurement) =>
     [
@@ -103,6 +155,7 @@ export function serializeBenchmarkCsv(
       measurement.sqi,
       measurement.snrDb,
       measurement.ambientLuma,
+      measurement.skinToneCategory ?? "",
     ]
       .map(escapeCsv)
       .join(",")

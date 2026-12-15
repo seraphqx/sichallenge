@@ -56,7 +56,11 @@ import {
 } from "@/lib/neuroModel";
 import {
   derivePersonalBaseline,
+  getPersonalCalibrationPhase,
+  isValidPersonalBaselineSample,
   PERSONAL_CALIBRATION_DURATION_MS,
+  PERSONAL_CALIBRATION_MAX_DURATION_MS,
+  PERSONAL_CALIBRATION_MIN_SAMPLES,
   type PersonalBaselineSample,
 } from "@/lib/personalBaseline";
 import { DEMO_PRESETS, SyntheticPhysioGenerator } from "@/lib/synthetic";
@@ -93,6 +97,7 @@ import { NeuralActivityPanel } from "./NeuralActivityPanel";
 import { SessionAnalyticsPanel } from "./SessionAnalyticsPanel";
 import { SignalQualityHud } from "./SignalQualityHud";
 import { ValidationBenchmarkPanel } from "./ValidationBenchmarkPanel";
+import { ContextualVitalsCoach } from "./ContextualVitalsCoach";
 
 const INITIAL_TELEMETRY: DspTelemetry = {
   bpm: 0,
@@ -149,6 +154,9 @@ export function NeuroDashboard() {
     elapsedMs: 0,
     validSamples: 0,
   });
+  const [calibrationGateReason, setCalibrationGateReason] = useState(
+    "Waiting for a stable face and pulse signal."
+  );
   const [webcamStatus, setWebcamStatus] = useState<
     "idle" | "loading" | "active" | "error"
   >("idle");
@@ -215,12 +223,19 @@ export function NeuroDashboard() {
   const calibrationStartedAtRef = useRef<number | null>(null);
   const lastCalibrationSampleAtRef = useRef(0);
   const beginPersonalCalibration = useCallback(() => {
+    workerRef.current?.postMessage({ type: "reset" });
+    ocularTrackerRef.current.reset();
+    telemetryLatestRef.current = INITIAL_TELEMETRY;
+    ocularLatestRef.current = INITIAL_OCULAR;
     personalBaselineRef.current = null;
     calibrationSamplesRef.current = [];
     calibrationStartedAtRef.current = performance.now();
-    lastCalibrationSampleAtRef.current = 0;
+    lastCalibrationSampleAtRef.current = performance.now();
     setPersonalBaseline(null);
+    setTelemetry(INITIAL_TELEMETRY);
+    setOcular(INITIAL_OCULAR);
     setCalibrationProgress({ elapsedMs: 0, validSamples: 0 });
+    setCalibrationGateReason("Waiting for a stable face and pulse signal.");
     setCalibrationStatus("calibrating");
     setPrediction(null);
   }, []);
@@ -271,27 +286,42 @@ export function NeuroDashboard() {
       const startedAt = calibrationStartedAtRef.current;
       if (startedAt === null) return;
 
-      const elapsedMs = Math.min(now - startedAt, PERSONAL_CALIBRATION_DURATION_MS);
-      if (now - lastCalibrationSampleAtRef.current >= 950) {
+      const elapsedMs = Math.min(
+        now - startedAt,
+        PERSONAL_CALIBRATION_MAX_DURATION_MS
+      );
+      if (now - lastCalibrationSampleAtRef.current >= 1000) {
         lastCalibrationSampleAtRef.current = now;
         const tel = telemetryLatestRef.current;
         const oc = ocularLatestRef.current;
-        if (assessSignalGate(tel, oc).passed && tel.bpm > 0 && tel.rmssd > 0) {
-          calibrationSamplesRef.current.push({
-            bpm: tel.bpm,
-            rmssd: tel.rmssd,
-            blinkRate: oc.blinkRate,
-          });
+        const gate = assessSignalGate(tel, oc);
+        const sample = {
+          bpm: tel.bpm,
+          rmssd: tel.rmssd,
+          blinkRate: oc.blinkRate,
+        };
+        if (gate.passed && isValidPersonalBaselineSample(sample)) {
+          calibrationSamplesRef.current.push(sample);
+          setCalibrationGateReason(
+            `Stable signal — collected ${calibrationSamplesRef.current.length} of ${PERSONAL_CALIBRATION_MIN_SAMPLES} samples.`
+          );
+        } else {
+          setCalibrationGateReason(
+            gate.passed
+              ? "Waiting for plausible heart-rate, HRV, and blink estimates."
+              : gate.reason
+          );
         }
       }
 
       const samples = calibrationSamplesRef.current;
+      const phase = getPersonalCalibrationPhase(samples.length, elapsedMs);
       setCalibrationProgress({
         elapsedMs,
         validSamples: samples.length,
       });
 
-      if (elapsedMs >= PERSONAL_CALIBRATION_DURATION_MS) {
+      if (phase !== "collecting") {
         finalized = true;
         const baseline = derivePersonalBaseline(samples);
         if (baseline) {
@@ -773,8 +803,14 @@ export function NeuroDashboard() {
   const switchMode = useCallback((nextMode: InputMode) => {
     modeRef.current = nextMode;
     workerRef.current?.postMessage({ type: "reset" });
+    telemetryLatestRef.current = INITIAL_TELEMETRY;
+    ocularLatestRef.current = INITIAL_OCULAR;
+    personalBaselineRef.current = null;
+    calibrationSamplesRef.current = [];
+    calibrationStartedAtRef.current = null;
     setPersonalBaseline(null);
     setCalibrationProgress({ elapsedMs: 0, validSamples: 0 });
+    setCalibrationGateReason("Waiting for a stable face and pulse signal.");
     setCalibrationStatus("idle");
     setTelemetry(INITIAL_TELEMETRY);
     setOcular(INITIAL_OCULAR);
@@ -844,7 +880,9 @@ export function NeuroDashboard() {
   const calibrationPercent = Math.min(
     100,
     Math.round(
-      (calibrationProgress.elapsedMs / PERSONAL_CALIBRATION_DURATION_MS) * 100
+      (calibrationProgress.validSamples /
+        PERSONAL_CALIBRATION_MIN_SAMPLES) *
+        100
     )
   );
   const focusRemaining = Math.max(0, focusTargetSec - focusElapsedSec);
@@ -857,6 +895,25 @@ export function NeuroDashboard() {
     signalGate.passed &&
     prediction?.state === "focused" &&
     prediction.cognitiveStrainIndex < 30;
+  const liveMeasurementReady =
+    mode === "webcam" &&
+    signalGate.passed &&
+    telemetry.bpm > 0 &&
+    telemetry.rmssd > 0;
+  const hrvTrendLabel =
+    !liveMeasurementReady
+      ? "Paused"
+      : personalBaseline
+        ? telemetry.rmssd < personalBaseline.rmssd * 0.7
+          ? "Higher strain proxy"
+          : telemetry.rmssd < personalBaseline.rmssd * 0.9
+            ? "Moderate change"
+            : "Near personal baseline"
+        : telemetry.rmssd < 25
+          ? "Higher strain proxy"
+          : telemetry.rmssd < 50
+            ? "Moderate"
+            : "Recovery-compatible";
 
   return (
     <div className="min-h-screen bg-[#0B0F17] bg-neuro-grid text-slate-100 flex flex-col">
@@ -873,8 +930,9 @@ export function NeuroDashboard() {
         <div className="bg-emerald-950/50 border-b border-emerald-500/20 px-4 py-1.5 text-center text-[11px] font-medium text-emerald-200 flex items-center justify-center gap-2 flex-wrap">
           <Lock className="h-3.5 w-3.5 text-emerald-400 flex-shrink-0" />
           <span>
-            100% On-Device Edge Processing — Zero Video Leaves Your Browser |
-            Educational &amp; Wellness Tool Only (Not a Medical Device).
+            Camera, face, and pulse processing stays on-device; no video is
+            stored or sent. Optional AI shares numeric vitals only after
+            consent. Educational wellness prototype — not a medical device.
           </span>
         </div>
 
@@ -909,11 +967,20 @@ export function NeuroDashboard() {
             </button>
             <button
               type="button"
-              onClick={() => setActiveDrawer("benchmark")}
-              className="flex items-center gap-1.5 rounded-lg border border-slate-800 bg-[#0B0F17] px-2.5 py-2 text-[11px] font-medium text-slate-300 transition-colors hover:border-emerald-500/40 hover:text-emerald-200"
+              onClick={() =>
+                setActiveDrawer((active) =>
+                  active === "benchmark" ? null : "benchmark"
+                )
+              }
+              aria-pressed={activeDrawer === "benchmark"}
+              className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-2 text-[11px] font-medium transition-colors ${
+                activeDrawer === "benchmark"
+                  ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-200"
+                  : "border-slate-800 bg-[#0B0F17] text-slate-300 hover:border-emerald-500/40 hover:text-emerald-200"
+              }`}
             >
               <HeartPulse className="h-3.5 w-3.5" />
-              Validation
+              Research mode
             </button>
             <button
               type="button"
@@ -1028,45 +1095,56 @@ export function NeuroDashboard() {
                 </p>
               ) : calibrationStatus === "insufficient" ? (
                 <p className="mt-1 text-[10px] text-amber-200">
-                  Not enough quality-locked samples ({calibrationProgress.validSamples}/20).
+                  Could not collect {PERSONAL_CALIBRATION_MIN_SAMPLES} stable
+                  samples within{" "}
+                  {PERSONAL_CALIBRATION_MAX_DURATION_MS / 1000} seconds (
+                  {calibrationProgress.validSamples}/
+                  {PERSONAL_CALIBRATION_MIN_SAMPLES}). {calibrationGateReason}
                   Improve lighting, face the camera, sit comfortably, then retry.
                 </p>
               ) : (
                 <>
                   <p className="mt-1 text-[10px] text-slate-400">
                     Sit at rest, keep your face visible, and breathe normally.
-                    Only signal-gated HR, RMSSD, and blink-rate medians are used;
-                    calibration stays in this page&apos;s memory.
+                    Usually takes{" "}
+                    {PERSONAL_CALIBRATION_DURATION_MS / 1000} seconds; it can
+                    extend to {PERSONAL_CALIBRATION_MAX_DURATION_MS / 1000}{" "}
+                    seconds to collect {PERSONAL_CALIBRATION_MIN_SAMPLES} stable
+                    samples.
+                    Only signal-gated measurements stay in this page&apos;s memory.
                   </p>
+                  {calibrationStatus === "calibrating" && (
+                    <p className="mt-1 text-[10px] text-amber-200">
+                      {calibrationGateReason}
+                    </p>
+                  )}
                   <div
                     className="mt-2 h-1.5 overflow-hidden rounded-full bg-slate-800"
                     role="progressbar"
-                    aria-label="Personal baseline calibration progress"
+                    aria-label="Personal baseline stable sample progress"
                     aria-valuemin={0}
-                    aria-valuemax={30}
-                    aria-valuenow={Math.floor(calibrationProgress.elapsedMs / 1000)}
+                    aria-valuemax={PERSONAL_CALIBRATION_MIN_SAMPLES}
+                    aria-valuenow={Math.min(
+                      calibrationProgress.validSamples,
+                      PERSONAL_CALIBRATION_MIN_SAMPLES
+                    )}
                   >
                     <div
                       className="h-full rounded-full bg-sky-400 transition-[width]"
-                      style={{
-                        width: `${Math.min(
-                          100,
-                          (calibrationProgress.elapsedMs /
-                            PERSONAL_CALIBRATION_DURATION_MS) *
-                            100
-                        )}%`,
-                      }}
+                      style={{ width: `${calibrationPercent}%` }}
                     />
                   </div>
                   <p className="mt-1 font-mono text-[9px] text-slate-500">
-                    {Math.floor(calibrationProgress.elapsedMs / 1000)}/30 seconds ·{" "}
-                    {calibrationProgress.validSamples} usable samples
+                    {calibrationProgress.validSamples}/
+                    {PERSONAL_CALIBRATION_MIN_SAMPLES} usable samples ·{" "}
+                    {Math.floor(calibrationProgress.elapsedMs / 1000)}/
+                    {PERSONAL_CALIBRATION_MAX_DURATION_MS / 1000} sec
                   </p>
                 </>
               )}
             </div>
             <div
-              aria-label={`Baseline calibration ${calibrationPercent}%`}
+              aria-label={`Baseline calibration sample progress ${calibrationPercent}%`}
               role="img"
               className="relative flex h-16 w-16 flex-shrink-0 items-center justify-center rounded-full"
               style={{
@@ -1179,6 +1257,22 @@ export function NeuroDashboard() {
               </div>
             </div>
             <div className="mt-4 flex items-center justify-between border-t border-slate-800 pt-3 text-[10px]">
+              <span className="text-slate-500">
+                HRV stress / recovery trend
+              </span>
+              <span
+                className={`font-medium ${
+                  hrvTrendLabel === "Higher strain proxy"
+                    ? "text-amber-300"
+                    : hrvTrendLabel === "Paused"
+                      ? "text-slate-500"
+                      : "text-emerald-300"
+                }`}
+              >
+                {hrvTrendLabel}
+              </span>
+            </div>
+            <div className="mt-4 flex items-center justify-between border-t border-slate-800 pt-3 text-[10px]">
               <span className="text-slate-500">Eye fatigue (PERCLOS)</span>
               <span className="font-mono tabular-nums text-slate-200">
                 {ocular.faceDetected ? `${ocular.perclos.toFixed(1)}%` : "--"}
@@ -1213,6 +1307,14 @@ export function NeuroDashboard() {
             </div>
           </div>
         </section>
+
+        <ContextualVitalsCoach
+          bpm={telemetry.bpm}
+          rmssd={telemetry.rmssd}
+          confidencePercent={measuredSignalGate.confidencePercent}
+          mode={mode}
+          signalReady={liveMeasurementReady}
+        />
 
         {/* Background Study Companion Alert Toast */}
         {activeAlertToast && (
@@ -1398,10 +1500,14 @@ export function NeuroDashboard() {
               waveform={telemetry.bvpWaveform}
               peakIndices={telemetry.peakIndices}
               spectrum={telemetry.spectrum}
-              bpm={telemetry.bpm}
+              bpm={
+                mode === "demo" || liveMeasurementReady ? telemetry.bpm : 0
+              }
               sqi={telemetry.sqi}
               signalQuality={telemetry.signalQuality}
               ibiList={telemetry.ibiList}
+              confidencePercent={measuredSignalGate.confidencePercent}
+              readingReady={mode === "demo" || liveMeasurementReady}
             />
             <SignalQualityHud
               telemetry={telemetry}
@@ -1422,7 +1528,13 @@ export function NeuroDashboard() {
                   </div>
                   <div className="text-right">
                     <span className="font-mono text-2xl font-bold tabular-nums text-slate-100">
-                      {telemetry.bpm > 0 ? telemetry.bpm.toFixed(0) : "--"}
+                      {mode === "demo"
+                        ? telemetry.bpm > 0
+                          ? telemetry.bpm.toFixed(0)
+                          : "--"
+                        : liveMeasurementReady
+                          ? telemetry.bpm.toFixed(0)
+                          : "--"}
                     </span>
                     <span className="ml-1 font-mono text-xs text-slate-400">
                       BPM
@@ -1431,9 +1543,21 @@ export function NeuroDashboard() {
                 </div>
 
                 <VagalGauge
-                  score={telemetry.vagalToneScore}
-                  rmssd={telemetry.rmssd}
-                  locked={telemetry.signalQuality === "LOCKED"}
+                  score={
+                    mode === "demo" || liveMeasurementReady
+                      ? telemetry.vagalToneScore
+                      : 0
+                  }
+                  rmssd={
+                    mode === "demo" || liveMeasurementReady
+                      ? telemetry.rmssd
+                      : 0
+                  }
+                  locked={
+                    mode === "demo"
+                      ? telemetry.signalQuality === "LOCKED"
+                      : liveMeasurementReady
+                  }
                 />
                 <p className="text-[10px] text-slate-500">
                   Adaptive on-device estimate · not a medical reading

@@ -10,7 +10,10 @@ import { assessSignalGate } from "@/lib/dsp";
 import {
   serializeBenchmarkCsv,
   summarizeBenchmark,
+  summarizeBenchmarkBySkinTone,
   type BenchmarkMeasurement,
+  type LightingCondition,
+  type SkinToneCategory,
 } from "@/lib/benchmark";
 import type { DspTelemetry, InputMode, OcularMetrics } from "@/types/neuropulse";
 
@@ -28,6 +31,12 @@ export function ValidationBenchmarkPanel({
   const [expanded, setExpanded] = useState(true);
   const [referenceBpm, setReferenceBpm] = useState("");
   const [referenceDevice, setReferenceDevice] = useState("Pulse oximeter");
+  const [lightingSelection, setLightingSelection] = useState<
+    LightingCondition | "auto"
+  >("auto");
+  const [skinToneCategory, setSkinToneCategory] = useState<
+    "not-recorded" | "I" | "II" | "III" | "IV" | "V" | "VI"
+  >("not-recorded");
   const [measurements, setMeasurements] = useState<BenchmarkMeasurement[]>([]);
   const [error, setError] = useState<string | null>(null);
   const gate = assessSignalGate(telemetry, ocular);
@@ -35,6 +44,21 @@ export function ValidationBenchmarkPanel({
     () => summarizeBenchmark(measurements),
     [measurements]
   );
+  const skinToneSummaries = useMemo(
+    () => summarizeBenchmarkBySkinTone(measurements),
+    [measurements]
+  );
+  const qualifiedMeasurements = measurements.filter(
+    (measurement) => measurement.absoluteErrorBpm !== null
+  );
+  const overallMae =
+    qualifiedMeasurements.length === 0
+      ? null
+      : qualifiedMeasurements.reduce(
+          (sum, measurement) =>
+            sum + (measurement.absoluteErrorBpm ?? 0),
+          0
+        ) / qualifiedMeasurements.length;
 
   const addMeasurement = () => {
     const reference = Number(referenceBpm);
@@ -48,11 +72,13 @@ export function ValidationBenchmarkPanel({
     }
 
     const passed = gate.passed;
+    const lightingCondition =
+      lightingSelection === "auto" ? gate.lightingCondition : lightingSelection;
     setMeasurements((current) => [
       ...current,
       {
         timestamp: Date.now(),
-        lightingCondition: gate.lightingCondition,
+        lightingCondition,
         referenceDevice: referenceDevice.trim() || "Unspecified",
         referenceBpm: reference,
         neuroPulseBpm: telemetry.bpm,
@@ -64,6 +90,10 @@ export function ValidationBenchmarkPanel({
         sqi: telemetry.sqi,
         snrDb: gate.snrDb,
         ambientLuma: ocular.ambientLuma,
+        skinToneCategory:
+          skinToneCategory === "not-recorded"
+            ? null
+            : (skinToneCategory as SkinToneCategory),
       },
     ]);
     setReferenceBpm("");
@@ -132,7 +162,7 @@ export function ValidationBenchmarkPanel({
 
       {expanded && (
         <div className="mt-4 space-y-4">
-          <div className="grid gap-3 sm:grid-cols-[1fr_1fr_auto]">
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             <label className="text-[10px] text-slate-400">
               Reference device
               <select
@@ -158,6 +188,51 @@ export function ValidationBenchmarkPanel({
                 className="mt-1 block w-full rounded-lg border border-slate-700 bg-[#070b15] px-3 py-2 font-mono text-xs text-slate-200"
               />
             </label>
+            <label className="text-[10px] text-slate-400">
+              Lighting condition
+              <select
+                value={lightingSelection}
+                onChange={(event) =>
+                  setLightingSelection(
+                    event.target.value as LightingCondition | "auto"
+                  )
+                }
+                className="mt-1 block w-full rounded-lg border border-slate-700 bg-[#070b15] px-3 py-2 text-xs text-slate-200"
+              >
+                <option value="auto">Use camera luma ({gate.lightingCondition})</option>
+                <option value="dim">Dim</option>
+                <option value="typical">Typical</option>
+                <option value="bright">Bright</option>
+              </select>
+            </label>
+            <label className="text-[10px] text-slate-400">
+              Fitzpatrick skin-tone category (optional)
+              <select
+                value={skinToneCategory}
+                onChange={(event) =>
+                  setSkinToneCategory(
+                    event.target.value as
+                      | "not-recorded"
+                      | "I"
+                      | "II"
+                      | "III"
+                      | "IV"
+                      | "V"
+                      | "VI"
+                  )
+                }
+                className="mt-1 block w-full rounded-lg border border-slate-700 bg-[#070b15] px-3 py-2 text-xs text-slate-200"
+              >
+                <option value="not-recorded">Prefer not to record</option>
+                {(["I", "II", "III", "IV", "V", "VI"] as const).map(
+                  (category) => (
+                    <option key={category} value={category}>
+                      {category}
+                    </option>
+                  )
+                )}
+              </select>
+            </label>
             <button
               type="button"
               onClick={addMeasurement}
@@ -174,6 +249,16 @@ export function ValidationBenchmarkPanel({
             <span>SNR: {gate.snrDb === null ? "--" : `${gate.snrDb.toFixed(1)} dB`}</span>
             <span className={gate.passed ? "text-emerald-300" : "text-amber-300"}>
               Gate: {mode === "webcam" ? gate.reason : "Live webcam only"}
+            </span>
+          </div>
+
+          <div className="rounded-lg border border-sky-500/25 bg-sky-500/5 px-3 py-2 text-xs">
+            Overall gate-qualified MAE:{" "}
+            <strong className="font-mono tabular-nums text-sky-200">
+              {overallMae === null ? "--" : `${overallMae.toFixed(2)} BPM`}
+            </strong>
+            <span className="ml-2 text-[10px] text-slate-500">
+              ({qualifiedMeasurements.length} qualified trials)
             </span>
           </div>
 
@@ -218,6 +303,46 @@ export function ValidationBenchmarkPanel({
             </table>
           </div>
 
+          <details className="rounded-lg border border-slate-800 bg-[#070b15] p-3">
+            <summary className="cursor-pointer text-[10px] font-semibold text-sky-200">
+              Equity summary by optional Fitzpatrick tag
+            </summary>
+            <div className="mt-3 overflow-x-auto">
+              <table className="w-full min-w-[400px] text-left text-[10px]">
+                <thead className="text-slate-500">
+                  <tr>
+                    <th className="px-2 py-2">Category</th>
+                    <th className="px-2 py-2">Attempts</th>
+                    <th className="px-2 py-2">Qualified</th>
+                    <th className="px-2 py-2">Qualified MAE</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {skinToneSummaries.map((summary) => (
+                    <tr
+                      key={summary.skinToneCategory}
+                      className="border-t border-slate-800/80 text-slate-300"
+                    >
+                      <td className="px-2 py-2">{summary.skinToneCategory}</td>
+                      <td className="px-2 py-2">{summary.attempts}</td>
+                      <td className="px-2 py-2">{summary.qualifiedSamples}</td>
+                      <td className="px-2 py-2 font-mono">
+                        {summary.meanAbsoluteErrorBpm === null
+                          ? "--"
+                          : `${summary.meanAbsoluteErrorBpm.toFixed(2)} BPM`}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <p className="mt-2 text-[9px] text-slate-500">
+              Self-reported categories are research descriptors, not a
+              complete measure of skin tone or a validated fairness study.
+              Avoid conclusions from small sample counts.
+            </p>
+          </details>
+
           {measurements.length > 0 && (
             <div className="overflow-x-auto">
               <table className="w-full min-w-[700px] text-left text-[10px]">
@@ -229,6 +354,7 @@ export function ValidationBenchmarkPanel({
                     <th className="px-2 py-2">Abs. error</th>
                     <th className="px-2 py-2">Light</th>
                     <th className="px-2 py-2">SNR / quality</th>
+                    <th className="px-2 py-2">Fitzpatrick</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -240,6 +366,7 @@ export function ValidationBenchmarkPanel({
                       <td className="px-2 py-2">{measurement.absoluteErrorBpm === null ? "Not qualified" : `${measurement.absoluteErrorBpm.toFixed(1)} BPM`}</td>
                       <td className="px-2 py-2 capitalize">{measurement.lightingCondition} · {measurement.ambientLuma}</td>
                       <td className="px-2 py-2">{measurement.snrDb === null ? "--" : `${measurement.snrDb.toFixed(1)} dB`} · {measurement.signalQuality}</td>
+                      <td className="px-2 py-2">{measurement.skinToneCategory ?? "—"}</td>
                     </tr>
                   ))}
                 </tbody>

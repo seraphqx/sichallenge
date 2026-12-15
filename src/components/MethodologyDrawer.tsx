@@ -38,14 +38,18 @@ export function MethodologyDrawer({ open, onClose }: MethodologyDrawerProps) {
           <section className="rounded-xl border border-emerald-500/25 bg-emerald-500/5 p-4">
             <div className="flex items-center gap-2 font-semibold text-emerald-300">
               <ShieldCheck className="h-4 w-4" />
-              Zero-Server Privacy & Non-Diagnostic Framing
+              Local Video Privacy & Wellness Notice
             </div>
             <p className="mt-1.5 text-slate-300">
-              All MediaPipe WebAssembly landmarking, Web Worker signal processing,
-              and TensorFlow.js inference run 100% locally in browser memory. No
-              webcam frames, facial meshes, or physiological metrics are ever
-              transmitted over the network. NeuroPulse is an educational wellness
-              and cognitive-load biofeedback tool, not a medical diagnostic device.
+              Webcam frames, facial landmarks, POS signal processing, and
+              TensorFlow.js inference run locally in browser memory. Video and
+              facial geometry are never stored or transmitted. By default, the
+              contextual coach uses local rules. Only when an AI provider is
+              configured and the user explicitly consents can BPM, RMSSD,
+              confidence, and the selected context tag be sent to that provider;
+              no video, face data, name, or skin-tone category is sent. This is
+              an educational/general wellness prototype, not a clinical-grade
+              or medical diagnostic device.
             </p>
           </section>
 
@@ -75,6 +79,15 @@ export function MethodologyDrawer({ open, onClose }: MethodologyDrawerProps) {
               2nd-order Butterworth bandpass filter (0.75–3.0 Hz, 45–180 BPM)
               isolates the BVP waveform before a 1024-point Hann-windowed FFT
               extracts dominant BPM and Spectral Quality Index (SQI).
+            </p>
+            <p className="text-slate-400">
+              <strong>Signal confidence:</strong> Within the 0.75–3.0 Hz band,
+              the dominant spectral peak is compared with the median non-neighbor
+              power floor to estimate SNR in dB. The displayed 0–100 score maps
+              SNR from 3 to 30 dB and combines it with SQI:
+              <code> 100 × (0.75 × clamp((SNR−3)/27) + 0.25 × SQI)</code>.
+              Readings are flagged below 60%; the score is a prototype quality
+              indicator, not a probability that BPM is correct.
             </p>
             <p className="text-slate-400">
               An adaptive tracker runs locally in the signal-processing worker.
@@ -159,8 +172,10 @@ export function MethodologyDrawer({ open, onClose }: MethodologyDrawerProps) {
             <p className="text-slate-400">
               <strong>Validation &amp; signal equity:</strong> The benchmark
               panel compares a user-entered reference pulse rate with the live
-              estimate, reports gate-qualified MAE by measured luma band, and
-              exports only after an explicit local CSV download. Spectral SNR
+              estimate, reports gate-qualified MAE by lighting band, accepts an
+              optional self-reported Fitzpatrick category, and exports only after
+              an explicit local CSV download. Skin-tone tags remain in page
+              memory/export and are not sent to the coach. Spectral SNR
               and the luma/SQI gates are prototype measures, not validated
               thresholds. Multi-ROI selection and POS normalization can reduce
               visibility and common-mode illumination artifacts; they do not
@@ -172,8 +187,10 @@ export function MethodologyDrawer({ open, onClose }: MethodologyDrawerProps) {
               performs browser-side face landmarking; TensorFlow.js runs the
               small classifier on-device; GitHub Copilot was used for planning
               and coding assistance, with project changes reviewed and tested.
-              No remote AI inference service is used. Camera frames and
-              biometric signals are not uploaded.
+              The optional contextual coach uses a configured remote provider
+              only after explicit consent, and sends only the displayed
+              numerical BPM/RMSSD/confidence values and selected context tag.
+              No remote AI request includes camera frames or facial data.
             </p>
             <ul className="list-disc space-y-1 pl-5 text-sky-300">
               <li>

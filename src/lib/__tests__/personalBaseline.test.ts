@@ -1,7 +1,14 @@
+/**
+ * Verifies local baseline validation and that calibration waits for enough
+ * quality-qualified samples before completing or timing out.
+ */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
   derivePersonalBaseline,
+  getPersonalCalibrationPhase,
+  PERSONAL_CALIBRATION_DURATION_MS,
+  PERSONAL_CALIBRATION_MAX_DURATION_MS,
   PERSONAL_CALIBRATION_MIN_SAMPLES,
 } from "../personalBaseline.ts";
 
@@ -36,6 +43,30 @@ describe("personal baseline calibration", () => {
         { bpm: 260, rmssd: 42, blinkRate: 16 },
       ]),
       null
+    );
+  });
+
+  it("keeps collecting after the 30-second target until enough good samples arrive", () => {
+    assert.equal(
+      getPersonalCalibrationPhase(
+        PERSONAL_CALIBRATION_MIN_SAMPLES - 1,
+        PERSONAL_CALIBRATION_DURATION_MS
+      ),
+      "collecting"
+    );
+    assert.equal(
+      getPersonalCalibrationPhase(
+        PERSONAL_CALIBRATION_MIN_SAMPLES,
+        PERSONAL_CALIBRATION_DURATION_MS
+      ),
+      "ready"
+    );
+    assert.equal(
+      getPersonalCalibrationPhase(
+        PERSONAL_CALIBRATION_MIN_SAMPLES - 1,
+        PERSONAL_CALIBRATION_MAX_DURATION_MS
+      ),
+      "timed-out"
     );
   });
 });

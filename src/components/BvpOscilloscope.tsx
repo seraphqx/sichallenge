@@ -1,3 +1,7 @@
+/**
+ * Draws the locally filtered BVP trace and frequency spectrum alongside beat
+ * telemetry; raw video is never accepted by this presentation component.
+ */
 "use client";
 
 import React, { useEffect, useRef } from "react";
@@ -11,6 +15,8 @@ interface BvpOscilloscopeProps {
   sqi: number;
   signalQuality: SignalQualityLevel;
   ibiList: number[];
+  confidencePercent: number;
+  readingReady: boolean;
 }
 
 export function BvpOscilloscope({
@@ -21,6 +27,8 @@ export function BvpOscilloscope({
   sqi,
   signalQuality,
   ibiList,
+  confidencePercent,
+  readingReady,
 }: BvpOscilloscopeProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const dataRef = useRef({
@@ -220,7 +228,19 @@ export function BvpOscilloscope({
           <span>
             Last IBI:{" "}
             <strong className="text-slate-200">
-              {latestIbi ? `${latestIbi} ms` : "--"}
+              {readingReady && latestIbi ? `${latestIbi} ms` : "--"}
+            </strong>
+          </span>
+          <span>
+            Confidence:{" "}
+            <strong
+              className={
+                confidencePercent >= 60
+                  ? "text-emerald-400"
+                  : "text-amber-400"
+              }
+            >
+              {confidencePercent}%
             </strong>
           </span>
           <span>
@@ -255,7 +275,7 @@ export function BvpOscilloscope({
             FFT Cardiac Power Spectrum (45–180 BPM)
           </span>
           <span className="font-mono tabular-nums text-slate-300">
-            Peak: {bpm > 0 ? `${bpm.toFixed(1)} BPM (${(bpm / 60).toFixed(2)} Hz)` : "--"}
+            Peak: {readingReady && bpm > 0 ? `${bpm.toFixed(1)} BPM (${(bpm / 60).toFixed(2)} Hz)` : "Reading paused"}
           </span>
         </div>
         <div className="flex h-10 items-end gap-[2px] rounded-md border border-slate-800/70 bg-[#070b15] px-2 py-1.5">
@@ -265,7 +285,8 @@ export function BvpOscilloscope({
             </div>
           ) : (
             spectrum.map((bin, idx) => {
-              const isPeak = bpm > 0 && Math.abs(bin.bpm - bpm) < 3.5;
+              const isPeak =
+                readingReady && bpm > 0 && Math.abs(bin.bpm - bpm) < 3.5;
               const heightPct = Math.max(6, Math.round(bin.power * 100));
               return (
                 <div

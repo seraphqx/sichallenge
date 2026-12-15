@@ -23,7 +23,18 @@ export function SignalQualityHud({
   const gate = stabilizing
     ? { ...measuredGate, passed: false, reason: "Stabilizing after head movement" }
     : measuredGate;
-  const displayGate = mode === "demo" ? "Synthetic demo — not a camera reading" : gate.reason;
+  const lightingStatus =
+    gate.lightingCondition === "dim"
+      ? "Low Light — Move Closer to Light"
+      : gate.lightingCondition === "bright"
+        ? "Overexposed — Reduce Direct Light"
+        : "Optimal Lighting";
+  const displayGate =
+    mode === "demo"
+      ? "Synthetic demo — not a camera reading"
+      : stabilizing || !ocular.faceDetected || !gate.passed
+        ? gate.reason
+        : lightingStatus;
 
   return (
     <section
@@ -53,11 +64,35 @@ export function SignalQualityHud({
       </div>
 
       <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+        <Metric
+          label="Signal confidence"
+          value={mode === "demo" ? "simulated" : `${gate.confidencePercent}%`}
+        />
         <Metric label="Spectral SNR" value={gate.snrDb === null ? "--" : `${gate.snrDb.toFixed(1)} dB`} />
         <Metric label="DSP quality / SQI" value={`${telemetry.signalQuality} · ${(telemetry.sqi * 100).toFixed(0)}%`} />
         <Metric label="ROI luma" value={mode === "demo" ? "simulated" : `${ocular.ambientLuma}/255 · ${gate.lightingCondition}`} />
         <Metric label="Skin-pixel ratio" value={mode === "demo" ? "simulated" : `${(ocular.skinPixelRatio * 100).toFixed(0)}%`} />
       </div>
+
+      {mode === "webcam" && (
+        <div
+          className="mt-2 h-1.5 overflow-hidden rounded-full bg-slate-800"
+          role="meter"
+          aria-label="Signal confidence"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={gate.confidencePercent}
+        >
+          <div
+            className={`h-full rounded-full transition-[width] duration-300 ${
+              gate.confidencePercent >= 60
+                ? "bg-emerald-400"
+                : "bg-amber-400"
+            }`}
+            style={{ width: `${gate.confidencePercent}%` }}
+          />
+        </div>
+      )}
 
       {mode === "webcam" && (
         <div className="mt-3 rounded-lg border border-slate-800 bg-[#070b15] p-3">

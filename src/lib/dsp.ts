@@ -1122,13 +1122,14 @@ export interface SignalGateResult {
   passed: boolean;
   reason: string;
   snrDb: number | null;
+  confidencePercent: number;
   lightingCondition: "dim" | "typical" | "bright";
 }
 
 export function assessSignalGate(
   telemetry: Pick<
     DspTelemetry,
-    "signalQuality" | "spectrum" | "stabilizing"
+    "signalQuality" | "spectrum" | "stabilizing" | "sqi"
   >,
   ocular: Pick<
     OcularMetrics,
@@ -1137,29 +1138,46 @@ export function assessSignalGate(
 ): SignalGateResult {
   const snrDb = estimateSnrDb(telemetry.spectrum);
   const lightingCondition = getLightingCondition(ocular.ambientLuma);
+  const snrConfidence =
+    snrDb === null ? 0 : clamp((snrDb - MIN_GATE_SNR_DB) / 27, 0, 1);
+  const confidencePercent = Math.round(
+    clamp(0.75 * snrConfidence + 0.25 * clamp(telemetry.sqi, 0, 1), 0, 1) *
+      100
+  );
   let reason = "Signal and lighting gates passed";
 
   if (telemetry.stabilizing || ocular.motionArtifact) {
-    reason = "Stabilizing after head movement";
+    reason = "Hold still — stabilizing after head movement";
   } else if (!ocular.faceDetected) {
     reason = "No face detected";
   } else if (
-    ocular.ambientLuma < MIN_GATE_LUMA ||
-    ocular.ambientLuma > MAX_GATE_LUMA
+    ocular.ambientLuma < Math.max(MIN_GATE_LUMA, 58)
   ) {
-    reason = `Lighting outside prototype range (${MIN_GATE_LUMA}–${MAX_GATE_LUMA} luma)`;
+    reason = "Low light — move closer to a light source";
+  } else if (
+    ocular.ambientLuma > Math.min(MAX_GATE_LUMA, 180)
+  ) {
+    reason = "Overexposed ROI — reduce direct light";
   } else if (telemetry.signalQuality !== "LOCKED") {
     reason = `DSP quality is ${telemetry.signalQuality.toLowerCase()}`;
   } else if (snrDb === null) {
     reason = "Spectral SNR unavailable";
   } else if (snrDb < MIN_GATE_SNR_DB) {
     reason = `Spectral SNR below ${MIN_GATE_SNR_DB} dB`;
+  } else if (confidencePercent < 60) {
+    reason = "Signal confidence below 60% — reading paused";
+  } else if (
+    ocular.ambientLuma < MIN_GATE_LUMA ||
+    ocular.ambientLuma > MAX_GATE_LUMA
+  ) {
+    reason = `Lighting outside prototype range (${MIN_GATE_LUMA}–${MAX_GATE_LUMA} luma)`;
   }
 
   return {
     passed: reason === "Signal and lighting gates passed",
     reason,
     snrDb,
+    confidencePercent,
     lightingCondition,
   };
 }
