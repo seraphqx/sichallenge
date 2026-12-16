@@ -25,9 +25,9 @@ export function SignalQualityHud({
     : measuredGate;
   const lightingStatus =
     gate.lightingCondition === "dim"
-      ? "Low Light — Move Closer to Light"
+      ? "Dim corners — add front light"
       : gate.lightingCondition === "bright"
-        ? "Overexposed — Reduce Direct Light"
+        ? "Bright corners — check face exposure"
         : "Optimal Lighting";
   const displayGate =
     mode === "demo"
@@ -48,7 +48,9 @@ export function SignalQualityHud({
           </h2>
           <p className="mt-1 text-[10px] text-slate-500">
             Spectral SNR is an uncalibrated estimate; the prototype scoring gate
-            uses ≥3 dB, LOCKED DSP quality, a detected face, and 50–245 luma.
+            uses ≥3 dB, LOCKED DSP quality, a detected face, and ≥60% signal
+            confidence. Frame-corner light is guidance, not a skin-tone gate.
+            Face reflectance and chroma-mask coverage do not gate pulse pixels.
           </p>
         </div>
         <span
@@ -70,8 +72,9 @@ export function SignalQualityHud({
         />
         <Metric label="Spectral SNR" value={gate.snrDb === null ? "--" : `${gate.snrDb.toFixed(1)} dB`} />
         <Metric label="DSP quality / SQI" value={`${telemetry.signalQuality} · ${(telemetry.sqi * 100).toFixed(0)}%`} />
-        <Metric label="ROI luma" value={mode === "demo" ? "simulated" : `${ocular.ambientLuma}/255 · ${gate.lightingCondition}`} />
-        <Metric label="Skin-pixel ratio" value={mode === "demo" ? "simulated" : `${(ocular.skinPixelRatio * 100).toFixed(0)}%`} />
+        <Metric label="Room-light proxy (corners)" value={mode === "demo" ? "simulated" : `${ocular.ambientLuma}/255 · ${gate.lightingCondition}`} />
+        <Metric label="Face ROI luma" value={mode === "demo" ? "simulated" : `${ocular.roiLuma ?? "--"}/255`} />
+        <Metric label="Chroma-mask coverage (diagnostic)" value={mode === "demo" ? "simulated" : `${(ocular.chromaMaskCoverage * 100).toFixed(0)}% · not used to filter`} />
       </div>
 
       {mode === "webcam" && (
@@ -134,11 +137,12 @@ export function SignalQualityHud({
         <p className="mt-2 text-[10px] leading-relaxed text-slate-400">
           Forehead and cheek regions are processed separately; low-visibility or
           noisier regions can be down-weighted, and POS normalizes relative RGB
-          changes to reduce common-mode lighting variation. These are artifact
-          mitigation steps, not proof of equal accuracy across skin tones,
-          cameras, or lighting. The benchmark panel reports errors by measured
-          lighting band; demographic fairness requires a consented, appropriately
-          designed study and is not inferred from skin-pixel ratio.
+          changes to reduce common-mode lighting variation. Geometric face masks,
+          not a fixed skin-color threshold, select pulse pixels; face reflectance
+          is shown separately from whole-scene lighting. These steps do not prove
+          equal accuracy across skin tones. The benchmark panel reports measured
+          errors by lighting and optional self-reported skin category; fairness
+          requires a sufficiently powered, consented study.
         </p>
       </details>
     </section>

@@ -62,9 +62,10 @@ export function MethodologyDrawer({ open, onClose }: MethodologyDrawerProps) {
               Subtle arterial blood volume pulses alter hemoglobin light absorption
               in facial capillaries—strongest in the green spectrum (~540 nm),
               weaker in blue and red. Using MediaPipe&apos;s 478-landmark mesh, we
-              mask the upper forehead and left/right malar cheeks and apply YCbCr
-              chrominance filtering (<code>Cb ∈ [77,127], Cr ∈ [133,173]</code>)
-              to reject hair and background pixels.
+              define geometric masks over the upper forehead and left/right
+              malar cheeks. All pixels within those facial masks contribute to
+              RGB pulse averages; fixed YCbCr thresholds are retained only as a
+              diagnostic and never reject or down-weight pixels.
             </p>
             <div className="rounded-lg border border-slate-800 bg-[#060911] p-3 font-mono text-[11px] text-slate-300">
               Cₙ(t) = C(t)/μ(C) − 1 &nbsp;(l = 1.6s window)
@@ -177,10 +178,50 @@ export function MethodologyDrawer({ open, onClose }: MethodologyDrawerProps) {
               an explicit local CSV download. Skin-tone tags remain in page
               memory/export and are not sent to the coach. Spectral SNR
               and the luma/SQI gates are prototype measures, not validated
-              thresholds. Multi-ROI selection and POS normalization can reduce
-              visibility and common-mode illumination artifacts; they do not
-              establish equal accuracy across skin tones or camera conditions.
+              thresholds. Frame-corner luminance is separated from facial ROI
+              reflectance so naturally lower reflected light is not by itself
+              treated as poor room lighting. Multi-ROI selection and POS
+              normalization can reduce some artifacts; neither establishes
+              equal accuracy across skin tones or camera conditions.
               Benchmark rows remain in page memory until closed or exported.
+            </p>
+            <p className="text-slate-400">
+              <strong>Evidence informing equity changes:</strong>{" "}
+              <a
+                href="https://openaccess.thecvf.com/content_CVPRW_2020/html/w19/Nowara_A_Meta-Analysis_of_the_Impact_of_Skin_Tone_and_Gender_CVPRW_2020_paper.html"
+                target="_blank"
+                rel="noreferrer"
+                className="text-sky-300 underline"
+              >
+                Nowara et al., CVPR Workshops 2020
+              </a>{" "}
+              evaluated 73 people across more than 400 videos and reported
+              substantially worse rPPG performance for the darkest studied
+              skin category. The{" "}
+              <a
+                href="https://ieeexplore.ieee.org/document/10340857"
+                target="_blank"
+                rel="noreferrer"
+                className="text-sky-300 underline"
+              >
+                MMPD dataset (Tang et al., IEEE EMBC 2023)
+              </a>{" "}
+              includes 33 participants with Fitzpatrick types III–VI across
+              varied lighting and motion. These sources informed pixel-selection
+              and validation design; neither dataset is bundled, transmitted, or
+              used to train this browser runtime. This prototype has not been
+              independently validated on MMPD or established as equally accurate
+              across skin tones.{" "}
+              <a
+                href="https://www.nature.com/articles/s41746-025-01973-9"
+                target="_blank"
+                rel="noreferrer"
+                className="text-sky-300 underline"
+              >
+                Bondarenko et al., npj Digital Medicine 2025
+              </a>{" "}
+              further documents demographic underrepresentation across public
+              rPPG datasets.
             </p>
             <p className="text-slate-400">
               <strong>AI/SI disclosure:</strong> MediaPipe FaceLandmarker

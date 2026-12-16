@@ -39,6 +39,7 @@ import {
 } from "lucide-react";
 import type { FaceLandmarker } from "@mediapipe/tasks-vision";
 import { assessSignalGate } from "@/lib/dsp";
+import { getCalibrationGuidance } from "@/lib/calibrationGuidance";
 import {
   createLocalFaceLandmarker,
   drawArOverlay,
@@ -124,8 +125,9 @@ const INITIAL_OCULAR: OcularMetrics = {
   isBlinking: false,
   headPitchDeg: 0,
   headYawDeg: 0,
-  skinPixelRatio: 0,
+  chromaMaskCoverage: 0,
   ambientLuma: 128,
+  roiLuma: 0,
   isLowLight: false,
   postureScore: 100,
   forwardSlumpPct: 0,
@@ -160,6 +162,7 @@ export function NeuroDashboard() {
   const [webcamStatus, setWebcamStatus] = useState<
     "idle" | "loading" | "active" | "error"
   >("idle");
+  const [cameraFrameRate, setCameraFrameRate] = useState(0);
   const [webcamError, setWebcamError] = useState<string | null>(null);
   const [pacerOpen, setPacerOpen] = useState(false);
   const [methodologyOpen, setMethodologyOpen] = useState(false);
@@ -222,6 +225,7 @@ export function NeuroDashboard() {
   const calibrationSamplesRef = useRef<PersonalBaselineSample[]>([]);
   const calibrationStartedAtRef = useRef<number | null>(null);
   const lastCalibrationSampleAtRef = useRef(0);
+  const lastCameraFrameAtRef = useRef(0);
   const beginPersonalCalibration = useCallback(() => {
     workerRef.current?.postMessage({ type: "reset" });
     ocularTrackerRef.current.reset();
@@ -295,22 +299,32 @@ export function NeuroDashboard() {
         const tel = telemetryLatestRef.current;
         const oc = ocularLatestRef.current;
         const gate = assessSignalGate(tel, oc);
+        const guidance = getCalibrationGuidance(
+          gate,
+          oc,
+          cameraFrameRate,
+          screenFillLight,
+          lastCameraFrameAtRef.current > 0
+            ? now - lastCameraFrameAtRef.current
+            : Number.POSITIVE_INFINITY
+        );
+        if (guidance.enableScreenFillLight) setScreenFillLight(true);
         const sample = {
           bpm: tel.bpm,
           rmssd: tel.rmssd,
           blinkRate: oc.blinkRate,
         };
-        if (gate.passed && isValidPersonalBaselineSample(sample)) {
+        if (
+          gate.passed &&
+          guidance.canCollectSample &&
+          isValidPersonalBaselineSample(sample)
+        ) {
           calibrationSamplesRef.current.push(sample);
           setCalibrationGateReason(
-            `Stable signal — collected ${calibrationSamplesRef.current.length} of ${PERSONAL_CALIBRATION_MIN_SAMPLES} samples.`
+            `${guidance.message} Collected ${calibrationSamplesRef.current.length} of ${PERSONAL_CALIBRATION_MIN_SAMPLES} samples.`
           );
         } else {
-          setCalibrationGateReason(
-            gate.passed
-              ? "Waiting for plausible heart-rate, HRV, and blink estimates."
-              : gate.reason
-          );
+          setCalibrationGateReason(guidance.message);
         }
       }
 
@@ -335,7 +349,7 @@ export function NeuroDashboard() {
     }, 250);
 
     return () => window.clearInterval(timer);
-  }, [calibrationStatus]);
+  }, [calibrationStatus, cameraFrameRate, screenFillLight]);
 
   // Initialize TensorFlow.js Cognitive Classifier & rPPG DSP Web Worker once
   useEffect(() => {
@@ -572,6 +586,9 @@ export function NeuroDashboard() {
     let rafId = 0;
     let rvfcId = 0;
     let lastProcessedMs = 0;
+    let lastFrameRateUpdateMs = 0;
+    let lastVideoCurrentTime = -1;
+    const cameraFrameTimestamps: number[] = [];
     const activeVideoEl = videoRef.current as
       | (HTMLVideoElement & {
           cancelVideoFrameCallback?: (id: number) => void;
@@ -584,13 +601,40 @@ export function NeuroDashboard() {
       if (fromHeartbeat && !document.hidden && now - lastProcessedMs < 50) {
         return;
       }
-      if (now - lastProcessedMs < 32) return;
+      if (now - lastProcessedMs < 50) return;
       lastProcessedMs = now;
 
       const video = videoRef.current;
       const landmarker = landmarkerRef.current;
       const overlay = overlayCanvasRef.current;
       if (!video || !landmarker || video.readyState < 2) return;
+      if (video.currentTime <= lastVideoCurrentTime) return;
+      lastVideoCurrentTime = video.currentTime;
+      lastCameraFrameAtRef.current = now;
+      cameraFrameTimestamps.push(now);
+      const cutoff = now - 3000;
+      while (
+        cameraFrameTimestamps.length > 1 &&
+        cameraFrameTimestamps[0] < cutoff
+      ) {
+        cameraFrameTimestamps.shift();
+      }
+      if (now - lastFrameRateUpdateMs >= 1000) {
+        lastFrameRateUpdateMs = now;
+        const first = cameraFrameTimestamps[0];
+        const last = cameraFrameTimestamps[cameraFrameTimestamps.length - 1];
+        const elapsedSec = (last - first) / 1000;
+        setCameraFrameRate(
+          elapsedSec > 0
+            ? Number(
+                (
+                  (cameraFrameTimestamps.length - 1) /
+                  elapsedSec
+                ).toFixed(1)
+              )
+            : 0
+        );
+      }
 
       const detection = lowLightEnhancerRef.current
         ? lowLightEnhancerRef.current.prepareDetectionInput(video)
@@ -612,11 +656,8 @@ export function NeuroDashboard() {
           nextOcular.headYawDeg
         );
         roiWeights = extracted.roiWeights;
-        nextOcular.skinPixelRatio = extracted.skinPixelRatio;
-        if (extracted.roiLuma > 0) {
-          nextOcular.ambientLuma = extracted.roiLuma;
-          nextOcular.isLowLight = extracted.roiLuma < 58;
-        }
+        nextOcular.chromaMaskCoverage = extracted.chromaMaskCoverage;
+        nextOcular.roiLuma = extracted.roiLuma;
 
         if (extracted.sample) {
           extracted.sample.motionArtifact = nextOcular.motionArtifact;
@@ -670,6 +711,8 @@ export function NeuroDashboard() {
     const startLive = async () => {
       ocularTrackerRef.current.reset();
       workerRef.current?.postMessage({ type: "reset" });
+      setCameraFrameRate(0);
+      lastCameraFrameAtRef.current = 0;
 
       try {
         if (!navigator.mediaDevices?.getUserMedia) {
@@ -816,6 +859,8 @@ export function NeuroDashboard() {
     setOcular(INITIAL_OCULAR);
     setPrediction(null);
     setWebcamError(null);
+    setCameraFrameRate(0);
+    lastCameraFrameAtRef.current = 0;
     setWebcamStatus(nextMode === "webcam" ? "loading" : "idle");
     setMode(nextMode);
   }, []);
@@ -921,7 +966,7 @@ export function NeuroDashboard() {
       {screenFillLight && (
         <div
           aria-hidden="true"
-          className="pointer-events-none fixed inset-0 z-40 border-[24px] border-[#fff7eb]/90 shadow-[inset_0_0_95px_rgba(255,247,235,0.42)] transition-opacity"
+            className="pointer-events-none fixed inset-0 z-40 border-[clamp(28px,6vw,84px)] border-[#fff7eb]/90 shadow-[inset_0_0_95px_rgba(255,247,235,0.42)] transition-opacity"
         />
       )}
 
@@ -1021,7 +1066,7 @@ export function NeuroDashboard() {
 
             <button
               onClick={() => setScreenFillLight((v) => !v)}
-              title="Use display perimeter as a soft neutral ring light in dark rooms"
+              title="Use the display perimeter as a soft front light; calibration enables it automatically when the camera detects dim lighting"
               className={`flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors ${
                 screenFillLight
                   ? "border-amber-300/70 bg-amber-100 text-slate-950 shadow-[0_0_20px_rgba(253,230,138,0.35)]"
@@ -1100,7 +1145,8 @@ export function NeuroDashboard() {
                   {PERSONAL_CALIBRATION_MAX_DURATION_MS / 1000} seconds (
                   {calibrationProgress.validSamples}/
                   {PERSONAL_CALIBRATION_MIN_SAMPLES}). {calibrationGateReason}
-                  Improve lighting, face the camera, sit comfortably, then retry.
+                  {cameraFrameRate > 0 &&
+                    ` Camera cadence: ${cameraFrameRate.toFixed(0)} fps.`}
                 </p>
               ) : (
                 <>
@@ -1116,6 +1162,8 @@ export function NeuroDashboard() {
                   {calibrationStatus === "calibrating" && (
                     <p className="mt-1 text-[10px] text-amber-200">
                       {calibrationGateReason}
+                      {cameraFrameRate > 0 &&
+                        ` · Camera ${cameraFrameRate.toFixed(0)} fps`}
                     </p>
                   )}
                   <div
@@ -1412,7 +1460,7 @@ export function NeuroDashboard() {
               <div className="pointer-events-none absolute bottom-2 left-2 right-2 flex items-center justify-between rounded-md border border-slate-800/80 bg-[#060911]/85 px-2.5 py-1 font-mono text-[10px] text-slate-300 backdrop-blur-sm">
                 <span>
                   {ocular.faceDetected
-                    ? `FACE LOCK · LUMA ${ocular.ambientLuma} · SKIN ${(ocular.skinPixelRatio * 100).toFixed(0)}%`
+                    ? `FACE LOCK · SCENE ${ocular.ambientLuma} · ROI ${ocular.roiLuma ?? "--"} · CHROMA ${Math.round(ocular.chromaMaskCoverage * 100)}%`
                     : `SEARCHING FOR FACE · LUMA ${ocular.ambientLuma}`}
                 </span>
                 <span className="tabular-nums">
@@ -1425,7 +1473,7 @@ export function NeuroDashboard() {
             {mode === "webcam" && ocular.isLowLight && !screenFillLight && (
               <div className="flex items-center justify-between gap-2 rounded-lg border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">
                 <span>
-                  Dim room detected (Luma {ocular.ambientLuma}/255). Low-light
+                  Frame-corner light is dim (Luma {ocular.ambientLuma}/255). Low-light
                   gamma boost is active — turn on Screen Fill Light for cleaner
                   pulse lock.
                 </span>

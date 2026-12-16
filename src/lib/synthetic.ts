@@ -185,8 +185,9 @@ export class SyntheticPhysioGenerator {
         isBlinking,
         headPitchDeg: Number(headPitchDeg.toFixed(1)),
         headYawDeg: Number(headYawDeg.toFixed(1)),
-        skinPixelRatio: 0.94,
+        chromaMaskCoverage: 0.94,
         ambientLuma: 128,
+        roiLuma: 128,
         isLowLight: false,
         postureScore:
           cfg.id === "fatigue"

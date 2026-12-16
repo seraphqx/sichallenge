@@ -37,6 +37,38 @@ You can start editing the page by modifying `app/page.tsx`. The page auto-update
 
 This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
 
+## Webcam baseline calibration
+
+Live baseline calibration usually takes 30 seconds and can continue for up to
+90 seconds while it gathers 20 signal-qualified samples. During calibration,
+the status message gives a specific next step for missing/poor framing, head
+motion, lighting, weak pulse signal, or a low camera frame rate. Dim lighting
+automatically enables a bright perimeter on the app display as a local fill
+light; this does not change the computer's system brightness. If the screen
+fill is not enough, use a steady light in front of you. Camera processing is
+throttled to about 20 frames/second to reduce load while retaining adequate
+sampling for the prototype's heart-rate band.
+
+## Skin-tone equity and external validation
+
+The face ROI pulse path uses geometric forehead/cheek masks and averages all
+pixels inside them. A fixed YCbCr chroma mask is displayed only as a diagnostic;
+it does not decide which pixels count. Frame-corner luminance is kept
+separate from face-ROI reflectance, so lower reflected facial light alone does
+not trigger the room-light gate. A weak measured pulse still pauses readings.
+
+These choices are informed by [Nowara et al. (CVPR Workshops 2020)](https://openaccess.thecvf.com/content_CVPRW_2020/html/w19/Nowara_A_Meta-Analysis_of_the_Impact_of_Skin_Tone_and_Gender_CVPRW_2020_paper.html),
+which reports rPPG performance differences by skin type, and the
+[MMPD dataset (Tang et al., IEEE EMBC 2023)](https://ieeexplore.ieee.org/document/10340857),
+which contains 33 participants with Fitzpatrick types III–VI across varied
+lighting and motion. Neither dataset is bundled or used to train this app; the
+benchmark panel supports local reference-device comparisons and optional
+self-reported subgroup tags. Accuracy across skin tones still requires
+independent, sufficiently powered validation; the app does not infer a user's
+skin tone or claim demographic equivalence. The [2025 npj Digital Medicine
+audit of demographic bias in public rPPG datasets](https://www.nature.com/articles/s41746-025-01973-9)
+also informs the app's explicit non-validation warning.
+
 ## Learn More
 
 To learn more about Next.js, take a look at the following resources:

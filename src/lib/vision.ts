@@ -9,6 +9,7 @@ import {
   type NormalizedLandmark,
 } from "@mediapipe/tasks-vision";
 import type { OcularMetrics, RgbSample, RoiRgbPatch } from "@/types/neuropulse";
+import { summarizeRoiPixels } from "@/lib/roiPixels";
 
 export interface RoiVisibilityWeights {
   forehead: number;
@@ -227,8 +228,9 @@ export class OcularTracker {
         isBlinking: false,
         headPitchDeg: 0,
         headYawDeg: 0,
-        skinPixelRatio: 0,
+        chromaMaskCoverage: 0,
         ambientLuma: 0,
+        roiLuma: 0,
         isLowLight: false,
         postureScore: 100,
         forwardSlumpPct: 0,
@@ -414,8 +416,9 @@ export class OcularTracker {
       isBlinking: this.inBlink,
       headPitchDeg: Number(pitchDeg.toFixed(1)),
       headYawDeg: Number(yawDeg.toFixed(1)),
-      skinPixelRatio: 1,
+      chromaMaskCoverage: 0,
       ambientLuma: 128,
+      roiLuma: 0,
       isLowLight: false,
       postureScore,
       forwardSlumpPct: Number(forwardSlumpPct.toFixed(1)),
@@ -423,6 +426,9 @@ export class OcularTracker {
       isSlumping: postureScore < 65,
       postureCalibrated: this.baselineNoseY !== null,
       faceDetected: true,
+      faceWidthRatio: Number(
+        Math.abs(landmarks[454].x - landmarks[234].x).toFixed(3)
+      ),
       headMotionVelocity: Number(this.lastHeadMotionVelocity.toFixed(2)),
       motionArtifact,
     };
@@ -526,14 +532,51 @@ export class LowLightEnhancer {
     const imgData = this.ctx.getImageData(0, 0, w, h);
     const data = imgData.data;
 
-    // Fast strided luma estimation (every 4th pixel)
+    // Estimate room light from frame corners so facial reflectance has less
+    // influence on the light gate than a whole-frame/skin-only average.
     let lumaSum = 0;
     let count = 0;
+    const cornerSums = [0, 0, 0, 0];
+    const cornerCounts = [0, 0, 0, 0];
+    const cornerWidth = Math.floor(w * 0.2);
+    const cornerHeight = Math.floor(h * 0.2);
     for (let i = 0; i < data.length; i += 16) {
-      lumaSum += 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+      const pixelIndex = i / 4;
+      const x = pixelIndex % w;
+      const y = Math.floor(pixelIndex / w);
+      const luma = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+      lumaSum += luma;
       count++;
+      const corner =
+        x < cornerWidth && y < cornerHeight
+          ? 0
+          : x >= w - cornerWidth && y < cornerHeight
+            ? 1
+            : x < cornerWidth && y >= h - cornerHeight
+              ? 2
+              : x >= w - cornerWidth && y >= h - cornerHeight
+                ? 3
+                : -1;
+      if (corner >= 0) {
+        cornerSums[corner] += luma;
+        cornerCounts[corner]++;
+      }
     }
-    const ambientLuma = count > 0 ? lumaSum / count : 128;
+    const cornerMeans = cornerSums
+      .map((sum, index) =>
+        cornerCounts[index] > 0 ? sum / cornerCounts[index] : null
+      )
+      .filter((value): value is number => value !== null)
+      .sort((a, b) => a - b);
+    const middle = Math.floor(cornerMeans.length / 2);
+    const cornerMedian =
+      cornerMeans.length === 0
+        ? null
+        : cornerMeans.length % 2 === 0
+          ? (cornerMeans[middle - 1] + cornerMeans[middle]) / 2
+          : cornerMeans[middle];
+    const ambientLuma =
+      cornerMedian ?? (count > 0 ? lumaSum / count : 128);
     const isLowLight = ambientLuma < 58;
 
     // If lighting is adequate, pass raw video directly to MediaPipe
@@ -570,9 +613,8 @@ export class LowLightEnhancer {
 }
 
 /**
- * Offscreen ROI RGB sampler with adaptive YCbCr skin-pixel filtering.
- * Uses full 640x480 resolution by default to maximize spatial averaging (4x pixels = 2x SNR)
- * and prevent 8-bit quantization noise in dim study environments.
+ * Samples full-resolution geometric facial ROIs. It uses every pixel within
+ * those masks so fixed chroma thresholds cannot suppress darker-skin samples.
  */
 export class SkinRoiExtractor {
   private frameCanvas: HTMLCanvasElement;
@@ -612,7 +654,7 @@ export class SkinRoiExtractor {
     headYawDeg = 0
   ): {
     sample: RgbSample | null;
-    skinPixelRatio: number;
+    chromaMaskCoverage: number;
     roiLuma: number;
     roiWeights: RoiVisibilityWeights;
   } {
@@ -669,7 +711,7 @@ export class SkinRoiExtractor {
     if (patches.length === 0) {
       return {
         sample: null,
-        skinPixelRatio: 0,
+        chromaMaskCoverage: 0,
         roiLuma: 0,
         roiWeights: emptyWeights,
       };
@@ -679,7 +721,7 @@ export class SkinRoiExtractor {
     let rMean = 0;
     let gMean = 0;
     let bMean = 0;
-    let skinRatioSum = 0;
+    let chromaCoverageSum = 0;
     let lumaSum = 0;
 
     for (const item of patches) {
@@ -688,7 +730,7 @@ export class SkinRoiExtractor {
       rMean += item.patch.r * wPatch;
       gMean += item.patch.g * wPatch;
       bMean += item.patch.b * wPatch;
-      skinRatioSum += item.skinPixelRatio * wPatch;
+      chromaCoverageSum += item.chromaMaskCoverage * wPatch;
       lumaSum += item.roiLuma * wPatch;
     }
 
@@ -710,7 +752,7 @@ export class SkinRoiExtractor {
           rightCheek: rightPatch?.patch,
         },
       },
-      skinPixelRatio: Number((skinRatioSum / weightSum).toFixed(2)),
+      chromaMaskCoverage: Number((chromaCoverageSum / weightSum).toFixed(2)),
       roiLuma: Math.round(lumaSum / weightSum),
       roiWeights,
     };
@@ -722,7 +764,7 @@ export class SkinRoiExtractor {
   ): {
     patch: RoiRgbPatch;
     pixelCount: number;
-    skinPixelRatio: number;
+    chromaMaskCoverage: number;
     roiLuma: number;
   } | null {
     if (geomWeight <= 0.05 || points.length < 3) return null;
@@ -759,64 +801,19 @@ export class SkinRoiExtractor {
     const framePixels = this.frameCtx.getImageData(x0, y0, boxW, boxH).data;
     const maskPixels = this.maskCtx.getImageData(x0, y0, boxW, boxH).data;
 
-    let roiPixelCount = 0;
-    let skinPixelCount = 0;
-    let skinR = 0;
-    let skinG = 0;
-    let skinB = 0;
-    let allR = 0;
-    let allG = 0;
-    let allB = 0;
-    let lumaSum = 0;
-
-    for (let i = 0; i < framePixels.length; i += 4) {
-      if (maskPixels[i + 3] < 128) continue;
-
-      const r = framePixels[i];
-      const g = framePixels[i + 1];
-      const b = framePixels[i + 2];
-
-      roiPixelCount++;
-      allR += r;
-      allG += g;
-      allB += b;
-
-      const y = 0.299 * r + 0.587 * g + 0.114 * b;
-      lumaSum += y;
-      const cb = 128 - 0.168736 * r - 0.331264 * g + 0.5 * b;
-      const cr = 128 + 0.5 * r - 0.418688 * g - 0.081312 * b;
-
-      if (y > 10 && cb >= 66 && cb <= 142 && cr >= 124 && cr <= 180) {
-        skinPixelCount++;
-        skinR += r;
-        skinG += g;
-        skinB += b;
-      }
-    }
-
-    if (roiPixelCount < 35) return null;
-
-    const roiLuma = lumaSum / roiPixelCount;
-    const skinPixelRatio = skinPixelCount / roiPixelCount;
-    const useSkinFiltered =
-      roiLuma >= 50 && skinPixelCount >= Math.max(30, roiPixelCount * 0.25);
-
-    const rAvg = useSkinFiltered ? skinR / skinPixelCount : allR / roiPixelCount;
-    const gAvg = useSkinFiltered ? skinG / skinPixelCount : allG / roiPixelCount;
-    const bAvg = useSkinFiltered ? skinB / skinPixelCount : allB / roiPixelCount;
-    const effectiveWeight =
-      geomWeight * (roiLuma < 50 ? 1 : 0.45 + 0.55 * skinPixelRatio);
+    const pixelSummary = summarizeRoiPixels(framePixels, maskPixels);
+    if (!pixelSummary || pixelSummary.pixelCount < 35) return null;
 
     return {
       patch: {
-        r: rAvg,
-        g: gAvg,
-        b: bAvg,
-        weight: Math.max(0, Math.min(1, effectiveWeight)),
+        r: pixelSummary.r,
+        g: pixelSummary.g,
+        b: pixelSummary.b,
+        weight: Math.max(0, Math.min(1, geomWeight)),
       },
-      pixelCount: useSkinFiltered ? skinPixelCount : roiPixelCount,
-      skinPixelRatio,
-      roiLuma,
+      pixelCount: pixelSummary.pixelCount,
+      chromaMaskCoverage: pixelSummary.chromaMaskCoverage,
+      roiLuma: pixelSummary.luma,
     };
   }
 }

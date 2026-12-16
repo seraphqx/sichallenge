@@ -67,8 +67,9 @@ export interface OcularMetrics {
   isBlinking: boolean;
   headPitchDeg: number;
   headYawDeg: number;
-  skinPixelRatio: number; // fraction of ROI pixels passing YCbCr skin filter
-  ambientLuma: number; // 0-255 mean facial/frame luminance
+  chromaMaskCoverage: number; // diagnostic only; not used to select or weight pulse pixels
+  ambientLuma: number; // 0-255 median frame-corner luminance used as a room-light proxy
+  roiLuma?: number; // 0-255 facial ROI luminance; not a skin-tone or lighting gate
   isLowLight: boolean;
   postureScore: number; // 0-100 (100 = upright calibrated baseline)
   forwardSlumpPct: number; // % increase in inter-ocular scale (screen lean)
@@ -76,6 +77,7 @@ export interface OcularMetrics {
   isSlumping: boolean;
   postureCalibrated: boolean;
   faceDetected: boolean;
+  faceWidthRatio?: number;
   headMotionVelocity?: number;
   motionArtifact?: boolean;
 }

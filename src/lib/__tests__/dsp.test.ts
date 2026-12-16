@@ -317,6 +317,10 @@ describe("NeuroPulse DSP Pipeline", () => {
       assessSignalGate(telemetry, { ...ocular, ambientLuma: 30 }).reason,
       /light/i
     );
+    assert.equal(
+      assessSignalGate(telemetry, { ...ocular, ambientLuma: 30 }).passed,
+      true
+    );
     assert.ok(assessSignalGate(telemetry, ocular).confidencePercent >= 60);
     const weakSqi = {
       ...telemetry,

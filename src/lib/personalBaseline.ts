@@ -5,7 +5,7 @@
 import type { PersonalBaseline } from "@/types/neuropulse";
 
 export const PERSONAL_CALIBRATION_DURATION_MS = 30_000;
-export const PERSONAL_CALIBRATION_MAX_DURATION_MS = 60_000;
+export const PERSONAL_CALIBRATION_MAX_DURATION_MS = 90_000;
 export const PERSONAL_CALIBRATION_MIN_SAMPLES = 20;
 
 export interface PersonalBaselineSample {

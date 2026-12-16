@@ -1074,8 +1074,6 @@ export function clamp(val: number, min: number, max: number): number {
 }
 
 export const MIN_GATE_SNR_DB = 3;
-export const MIN_GATE_LUMA = 50;
-export const MAX_GATE_LUMA = 245;
 
 export function estimateSnrDb(spectrum: readonly SpectrumBin[]): number | null {
   const bins = spectrum.filter(
@@ -1144,20 +1142,12 @@ export function assessSignalGate(
     clamp(0.75 * snrConfidence + 0.25 * clamp(telemetry.sqi, 0, 1), 0, 1) *
       100
   );
-  let reason = "Signal and lighting gates passed";
+  let reason = "Signal and spectral gates passed";
 
   if (telemetry.stabilizing || ocular.motionArtifact) {
     reason = "Hold still — stabilizing after head movement";
   } else if (!ocular.faceDetected) {
     reason = "No face detected";
-  } else if (
-    ocular.ambientLuma < Math.max(MIN_GATE_LUMA, 58)
-  ) {
-    reason = "Low light — move closer to a light source";
-  } else if (
-    ocular.ambientLuma > Math.min(MAX_GATE_LUMA, 180)
-  ) {
-    reason = "Overexposed ROI — reduce direct light";
   } else if (telemetry.signalQuality !== "LOCKED") {
     reason = `DSP quality is ${telemetry.signalQuality.toLowerCase()}`;
   } else if (snrDb === null) {
@@ -1166,15 +1156,16 @@ export function assessSignalGate(
     reason = `Spectral SNR below ${MIN_GATE_SNR_DB} dB`;
   } else if (confidencePercent < 60) {
     reason = "Signal confidence below 60% — reading paused";
-  } else if (
-    ocular.ambientLuma < MIN_GATE_LUMA ||
-    ocular.ambientLuma > MAX_GATE_LUMA
-  ) {
-    reason = `Lighting outside prototype range (${MIN_GATE_LUMA}–${MAX_GATE_LUMA} luma)`;
+  } else if (lightingCondition === "dim") {
+    reason = "Signal quality passed; frame-corner light is dim";
+  } else if (lightingCondition === "bright") {
+    reason = "Signal quality passed; frame corners are bright";
   }
 
   return {
-    passed: reason === "Signal and lighting gates passed",
+    passed:
+      reason === "Signal and spectral gates passed" ||
+      reason.startsWith("Signal quality passed;"),
     reason,
     snrDb,
     confidencePercent,
