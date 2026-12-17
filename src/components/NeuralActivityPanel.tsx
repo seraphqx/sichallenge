@@ -1,3 +1,7 @@
+/**
+ * Renders the local NeuroPulse model's input, activation, output, and feature-influence trace.
+ * Receives an in-memory prediction and personalization flag; it performs no network or storage I/O.
+ */
 "use client";
 
 import type { CognitivePrediction } from "@/types/neuropulse";
@@ -58,6 +62,11 @@ export function NeuralActivityPanel({
           </h3>
           <p className="mt-1 text-[11px] text-slate-400">
             Normalized biometrics → ReLU hidden units → Softmax state scores · runs on this device
+          </p>
+          <p className="mt-1 max-w-3xl text-[10px] leading-relaxed text-amber-200/80">
+            The included weights are illustrative, not trained. Softmax values
+            are relative class scores—not accuracy or calibrated confidence.
+            Personal calibration recenters inputs; it does not train the model.
           </p>
         </div>
         <div className="font-mono text-[10px] text-slate-400">

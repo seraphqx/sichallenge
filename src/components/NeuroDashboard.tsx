@@ -348,6 +348,10 @@ export function NeuroDashboard() {
           personalBaselineRef.current = baseline;
           setPersonalBaseline(baseline);
           setCalibrationStatus("complete");
+          playAmbientChime(
+            companionConfigRef.current.chimeVolume,
+            companionConfigRef.current.chimeMuted
+          );
         } else {
           setCalibrationStatus("insufficient");
         }
@@ -937,7 +941,7 @@ export function NeuroDashboard() {
       setModelNotice("Custom TensorFlow.js weights loaded from /models/model.json");
     } catch {
       setModelNotice(
-        "No custom /models/model.json found — using calibrated UBFC-Phys / DROZY baseline MLP."
+        "No local model.json found — using fixed illustrative weights. The classifier has not been trained on UBFC-Phys, DROZY, or student data."
       );
     }
   };
@@ -1023,6 +1027,13 @@ export function NeuroDashboard() {
     telemetry.bpm > 0 &&
     telemetry.rmssd > 0;
   const inferenceReady = mode === "webcam" && signalGate.passed;
+  const cameraFramingReady =
+    mode === "webcam" &&
+    webcamStatus === "active" &&
+    ocular.faceDetected &&
+    (ocular.faceWidthRatio === undefined ||
+      (ocular.faceWidthRatio >= 0.2 && ocular.faceWidthRatio <= 0.68)) &&
+    Math.abs(ocular.headYawDeg) <= 25;
   const hrvTrendLabel =
     !liveMeasurementReady
       ? "Paused"
@@ -1203,7 +1214,7 @@ export function NeuroDashboard() {
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-2 text-xs font-semibold text-slate-200">
                 <HeartPulse className="h-4 w-4 text-sky-300" />
-                30-second personal resting baseline
+                Camera setup &amp; resting baseline
               </div>
               {calibrationStatus === "complete" && personalBaseline ? (
                 mode === "webcam" ? (
@@ -1246,6 +1257,75 @@ export function NeuroDashboard() {
                       {cameraFrameRate > 0 &&
                         ` · Camera ${cameraFrameRate.toFixed(0)} fps`}
                     </p>
+                  )}
+                  {mode === "webcam" && (
+                    <>
+                      <ol
+                        aria-label="Calibration stages"
+                        className="mt-3 grid grid-cols-1 gap-1.5 sm:grid-cols-3"
+                      >
+                        <li
+                          className={`rounded-lg border px-2.5 py-2 ${
+                            cameraFramingReady
+                              ? "border-emerald-500/30 bg-emerald-500/5"
+                              : "border-slate-800 bg-[#070b15]"
+                          }`}
+                        >
+                          <span className="block text-[9px] font-semibold uppercase tracking-wide text-slate-400">
+                            1 · Camera fit
+                          </span>
+                          <span className="mt-0.5 block text-[10px] text-slate-200">
+                            {webcamStatus !== "active"
+                              ? "Starting camera"
+                              : cameraFramingReady
+                                ? "Face centered and tracked"
+                                : "Center face; show forehead and cheeks"}
+                          </span>
+                        </li>
+                        <li
+                          className={`rounded-lg border px-2.5 py-2 ${
+                            signalGate.signalUsable
+                              ? signalGate.passed
+                                ? "border-emerald-500/30 bg-emerald-500/5"
+                                : "border-amber-500/30 bg-amber-500/5"
+                              : "border-slate-800 bg-[#070b15]"
+                          }`}
+                        >
+                          <span className="block text-[9px] font-semibold uppercase tracking-wide text-slate-400">
+                            2 · Pulse quality
+                          </span>
+                          <span className="mt-0.5 block text-[10px] text-slate-200">
+                            {signalGate.signalUsable
+                              ? signalGate.passed
+                                ? `Quality score ${signalGate.confidencePercent}%`
+                                : `Tentative ${signalGate.confidencePercent}% · model paused`
+                              : "Building a stable pulse trace"}
+                          </span>
+                        </li>
+                        <li
+                          className={`rounded-lg border px-2.5 py-2 ${
+                            calibrationStatus === "complete"
+                              ? "border-emerald-500/30 bg-emerald-500/5"
+                              : "border-slate-800 bg-[#070b15]"
+                          }`}
+                        >
+                          <span className="block text-[9px] font-semibold uppercase tracking-wide text-slate-400">
+                            3 · Resting baseline
+                          </span>
+                          <span className="mt-0.5 block text-[10px] text-slate-200">
+                            {calibrationStatus === "complete"
+                              ? "Ready"
+                              : `${calibrationProgress.validSamples}/${PERSONAL_CALIBRATION_MIN_SAMPLES} samples · minimum 30 sec`}
+                          </span>
+                        </li>
+                      </ol>
+                      <p className="mt-2 text-[9px] leading-relaxed text-slate-500">
+                        Keep your head still during pulse capture—turning adds
+                        motion noise, it does not train this model. The face
+                        mesh tracks ROI position locally; no face template is
+                        saved.
+                      </p>
+                    </>
                   )}
                   <div
                     className="mt-2 h-1.5 overflow-hidden rounded-full bg-slate-800"
@@ -1823,7 +1903,7 @@ export function NeuroDashboard() {
                   {tfReady ? "On-Device WebGL/CPU Active" : "Initializing..."}) ·{" "}
                   {prediction?.modelSource === "custom"
                     ? "Custom weights"
-                    : "Baseline weights"}
+                    : "Illustrative, untrained weights"}
                 </p>
               </div>
             </div>
@@ -1834,7 +1914,7 @@ export function NeuroDashboard() {
                 className="flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800/70 px-2.5 py-1.5 text-[11px] font-medium text-slate-300 hover:bg-slate-800"
               >
                 <Upload className="h-3 w-3 text-purple-400" />
-                Load Custom TF.js Model
+                Load same-origin model.json
               </button>
             </div>
           </div>
@@ -1861,7 +1941,7 @@ export function NeuroDashboard() {
                         Experimental Model Output
                       </span>
                       <span className="font-mono text-xs font-bold tabular-nums">
-                        {(prediction.confidence * 100).toFixed(1)}% top score
+                        {(prediction.confidence * 100).toFixed(1)}% highest output · not confidence
                       </span>
                     </div>
                     <div className="mt-1 text-lg font-bold text-slate-100">
