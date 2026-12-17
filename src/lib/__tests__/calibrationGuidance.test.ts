@@ -8,6 +8,7 @@ import { getCalibrationGuidance } from "../calibrationGuidance.ts";
 import type { SignalGateResult } from "../dsp.ts";
 
 const passedGate: SignalGateResult = {
+  signalUsable: true,
   passed: true,
   reason: "Signal and lighting gates passed",
   snrDb: 20,
@@ -43,9 +44,10 @@ describe("personal calibration guidance", () => {
     assert.match(turned.message, /turn your head/i);
   });
 
-  it("automatically requests screen fill for dim lighting", () => {
+  it("recommends stable front lighting without changing the camera scene automatically", () => {
     const dimGate = {
       ...passedGate,
+      signalUsable: false,
       passed: false,
       reason: "Low light — move closer to a light source",
     };
@@ -55,8 +57,8 @@ describe("personal calibration guidance", () => {
       24,
       false
     );
-    assert.equal(guidance.enableScreenFillLight, true);
-    assert.match(guidance.message, /screen fill/i);
+    assert.equal(guidance.enableScreenFillLight, false);
+    assert.match(guidance.message, /steady lamp/i);
     assert.equal(guidance.canCollectSample, false);
     const usableInDimScene = getCalibrationGuidance(
       passedGate,
@@ -64,7 +66,7 @@ describe("personal calibration guidance", () => {
       24,
       false
     );
-    assert.equal(usableInDimScene.enableScreenFillLight, true);
+    assert.equal(usableInDimScene.enableScreenFillLight, false);
     assert.equal(usableInDimScene.canCollectSample, true);
 
     const noFace = getCalibrationGuidance(
@@ -73,11 +75,12 @@ describe("personal calibration guidance", () => {
       24,
       false
     );
-    assert.equal(noFace.enableScreenFillLight, true);
+    assert.equal(noFace.enableScreenFillLight, false);
     assert.match(noFace.message, /no face.*dim/i);
 
     const dimFaceGate = {
       ...passedGate,
+      signalUsable: false,
       passed: false,
       reason: "Signal confidence below 60%",
     };
@@ -87,8 +90,8 @@ describe("personal calibration guidance", () => {
       24,
       false
     );
-    assert.equal(dimFace.enableScreenFillLight, true);
-    assert.match(dimFace.message, /face ROI has very low reflected light/i);
+    assert.equal(dimFace.enableScreenFillLight, false);
+    assert.match(dimFace.message, /signal-quality warning, not a skin-tone rejection/i);
   });
 
   it("identifies camera cadence, movement, and weak pulse signal", () => {
@@ -101,7 +104,12 @@ describe("personal calibration guidance", () => {
     assert.match(slow.message, /8 frames\/sec/i);
 
     const moving = getCalibrationGuidance(
-      { ...passedGate, passed: false, reason: "Hold still — stabilizing" },
+      {
+        ...passedGate,
+        signalUsable: false,
+        passed: false,
+        reason: "Hold still — stabilizing",
+      },
       { ...baseOcular, motionArtifact: true },
       24,
       false
@@ -109,12 +117,33 @@ describe("personal calibration guidance", () => {
     assert.match(moving.message, /stable surface/i);
 
     const weakPulse = getCalibrationGuidance(
-      { ...passedGate, passed: false, reason: "Spectral SNR below 3 dB" },
+      {
+        ...passedGate,
+        signalUsable: false,
+        passed: false,
+        reason: "Spectral SNR below 3 dB",
+      },
       baseOcular,
       24,
       false
     );
     assert.match(weakPulse.message, /pulse pattern is too noisy/i);
+
+    const tentative = getCalibrationGuidance(
+      {
+        ...passedGate,
+        passed: false,
+        confidencePercent: 33,
+        snrDb: 10.3,
+        reason: "Signal checks pass; low confidence score — interpretation paused",
+      },
+      baseOcular,
+      24,
+      false
+    );
+    assert.equal(tentative.canCollectSample, true);
+    assert.match(tentative.message, /SNR 10\.3 dB/);
+    assert.match(tentative.message, /confidence score is 33%/);
 
     const stalled = getCalibrationGuidance(
       passedGate,

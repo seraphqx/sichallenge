@@ -21,8 +21,15 @@ export function SignalQualityHud({
   const measuredGate = assessSignalGate(telemetry, ocular);
   const stabilizing = Boolean(telemetry.stabilizing || ocular.motionArtifact);
   const gate = stabilizing
-    ? { ...measuredGate, passed: false, reason: "Stabilizing after head movement" }
+    ? {
+        ...measuredGate,
+        signalUsable: false,
+        passed: false,
+        reason: "Stabilizing after head movement",
+      }
     : measuredGate;
+  const lowConfidence =
+    mode === "webcam" && gate.signalUsable && !gate.passed;
   const lightingStatus =
     gate.lightingCondition === "dim"
       ? "Dim corners — add front light"
@@ -33,7 +40,9 @@ export function SignalQualityHud({
     mode === "demo"
       ? "Synthetic demo — not a camera reading"
       : stabilizing || !ocular.faceDetected || !gate.passed
-        ? gate.reason
+        ? lowConfidence
+          ? `Signal is usable · ${gate.confidencePercent}% score; model interpretation paused`
+          : gate.reason
         : lightingStatus;
 
   return (
@@ -47,10 +56,12 @@ export function SignalQualityHud({
             Signal quality &amp; equity HUD
           </h2>
           <p className="mt-1 text-[10px] text-slate-500">
-            Spectral SNR is an uncalibrated estimate; the prototype scoring gate
-            uses ≥3 dB, LOCKED DSP quality, a detected face, and ≥60% signal
-            confidence. Frame-corner light is guidance, not a skin-tone gate.
-            Face reflectance and chroma-mask coverage do not gate pulse pixels.
+            SNR and the confidence score are uncalibrated quality indicators,
+            not probabilities. Raw estimates and calibration can continue when
+            core checks pass (≥3 dB SNR, LOCKED DSP, visible face, fresh frames,
+            and no motion); scores below 60% are flagged and pause model
+            interpretation. Frame-corner light is guidance, not a skin-tone
+            gate. Face reflectance and chroma-mask coverage do not gate pulse pixels.
           </p>
         </div>
         <span

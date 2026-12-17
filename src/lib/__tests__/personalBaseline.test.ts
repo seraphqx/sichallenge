@@ -46,11 +46,11 @@ describe("personal baseline calibration", () => {
     );
   });
 
-  it("keeps collecting after the 30-second target until enough good samples arrive", () => {
+  it("requires both 30 seconds and enough good samples before becoming ready", () => {
     assert.equal(
       getPersonalCalibrationPhase(
-        PERSONAL_CALIBRATION_MIN_SAMPLES - 1,
-        PERSONAL_CALIBRATION_DURATION_MS
+        PERSONAL_CALIBRATION_MIN_SAMPLES,
+        PERSONAL_CALIBRATION_DURATION_MS - 1
       ),
       "collecting"
     );
@@ -60,6 +60,13 @@ describe("personal baseline calibration", () => {
         PERSONAL_CALIBRATION_DURATION_MS
       ),
       "ready"
+    );
+    assert.equal(
+      getPersonalCalibrationPhase(
+        PERSONAL_CALIBRATION_MIN_SAMPLES - 1,
+        PERSONAL_CALIBRATION_DURATION_MS
+      ),
+      "collecting"
     );
     assert.equal(
       getPersonalCalibrationPhase(

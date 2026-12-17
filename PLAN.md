@@ -57,18 +57,18 @@ or introduce a FastAPI service.
   or upload video. Keep inference in-browser; use only same-origin static app,
   WASM, and model assets. State clearly that loading the app may fetch those
   assets, but camera frames and measurements are not sent to a server.
-- Keep any saved session data to coarse summaries in browser `localStorage`;
-  disclose what is stored, offer a clear/reset path, and never persist raw
-  frames or face landmarks.
+- Keep calibration, session summaries, and benchmark rows in page memory only;
+  never persist raw frames, landmarks, biometric history, or research tags.
+  Exports require an explicit user download.
 - Ask for camera permission only after a clear user action; provide stop/pause
   controls and usable demo mode. Show a prominent non-medical disclaimer and
   avoid diagnosis, treatment, or claims that the tool prevents burnout.
 - Provide a visible AI/SI disclosure naming MediaPipe FaceLandmarker and
   TensorFlow.js, explaining what each does and where it runs; cite MediaPipe,
   TensorFlow.js, and GitHub Copilot. Disclose Copilot planning/coding
-  assistance separately from the hand-set inference baseline. Existing browser
-  storage contains coarse session summaries and reset summaries only; webcam
-  frames, landmarks, and calibration values are not persisted.
+  assistance separately from the hand-set inference baseline. Session data and
+  calibration remain in memory only; no server API or remote AI provider is
+  used for webcam measurements or contextual coaching.
 - Multi-ROI selection and POS normalization may mitigate visibility and
   common-mode illumination artifacts, but they do not prove equal accuracy
   across skin tones, cameras, or lighting. Design consented and appropriately

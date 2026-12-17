@@ -322,19 +322,21 @@ describe("NeuroPulse DSP Pipeline", () => {
       true
     );
     assert.ok(assessSignalGate(telemetry, ocular).confidencePercent >= 60);
-    const weakSqi = {
+    const tentativeSignal = {
       ...telemetry,
-      sqi: 0.35,
-      spectrum: [0.8, 1.1, 1.4, 1.7, 2.0, 2.3].map((freqHz, index) => ({
+      sqi: 0.5,
+      spectrum: [0.8, 1.1, 1.4, 1.7, 2.0, 2.3, 2.6].map((freqHz, index) => ({
         freqHz,
         bpm: freqHz * 60,
-        power: index === 3 ? 4 : 1,
+        power: index === 3 ? 10.72 : 1,
       })),
     };
-    const weakConfidence = assessSignalGate(weakSqi, ocular);
+    const weakConfidence = assessSignalGate(tentativeSignal, ocular);
+    assert.equal(weakConfidence.snrDb, 10.3);
     assert.ok(weakConfidence.confidencePercent < 60);
     assert.equal(weakConfidence.passed, false);
-    assert.match(weakConfidence.reason, /confidence below 60%/i);
+    assert.equal(weakConfidence.signalUsable, true);
+    assert.match(weakConfidence.reason, /interpretation paused/i);
     assert.match(
       assessSignalGate(
         { ...telemetry, signalQuality: "POOR" },
@@ -348,6 +350,27 @@ describe("NeuroPulse DSP Pipeline", () => {
         ocular
       ).reason,
       /stabilizing/i
+    );
+    assert.match(
+      assessSignalGate(telemetry, {
+        ...ocular,
+        cameraFrameAgeMs: 1800,
+      }).reason,
+      /no new camera frame/i
+    );
+    assert.equal(
+      assessSignalGate(telemetry, {
+        ...ocular,
+        cameraFrameAgeMs: 1800,
+      }).passed,
+      false
+    );
+    assert.match(
+      assessSignalGate(telemetry, {
+        ...ocular,
+        cameraFrameRateHz: 8,
+      }).reason,
+      /frame rate is too low/i
     );
   });
 });

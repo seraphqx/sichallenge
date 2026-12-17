@@ -93,8 +93,9 @@ export async function createLocalFaceLandmarker(): Promise<FaceLandmarker> {
 }
 
 /**
- * Opens webcam stream at 640x480 @ 30 FPS. Allows continuous low-light auto-exposure
- * so dim study rooms don't lock into underexposed frames (0.75 Hz HPF cancels AE drift).
+ * Opens a browser-default webcam stream, waits for decoded video to advance, and
+ * releases the stream if playback cannot start. It never sets camera exposure
+ * or white balance; only the browser/camera's own defaults apply.
  */
 export async function startWebcamStream(
   videoEl: HTMLVideoElement
@@ -109,35 +110,47 @@ export async function startWebcamStream(
     audio: false,
   });
 
-  const [track] = stream.getVideoTracks();
-  if (track && typeof track.getCapabilities === "function") {
-    try {
-      const caps = track.getCapabilities() as MediaTrackCapabilities & {
-        exposureMode?: string[];
-        exposureCompensation?: { min: number; max: number };
-      };
-      const advanced: Record<string, unknown>[] = [];
-      if (caps.exposureMode?.includes("continuous")) {
-        advanced.push({ exposureMode: "continuous" });
-      }
-      if (caps.exposureCompensation && caps.exposureCompensation.max > 0) {
-        advanced.push({
-          exposureCompensation: Math.min(1.0, caps.exposureCompensation.max),
-        });
-      }
-      if (advanced.length > 0) {
-        await track.applyConstraints({
-          advanced: advanced as MediaTrackConstraintSet[],
-        });
-      }
-    } catch {
-      // Proceed with browser default constraints if unsupported
-    }
-  }
-
   videoEl.srcObject = stream;
-  await videoEl.play();
-  return stream;
+  try {
+    await videoEl.play();
+    await waitForDecodedVideoFrame(videoEl);
+    return stream;
+  } catch (error) {
+    stopWebcamStream(stream);
+    if (videoEl.srcObject === stream) videoEl.srcObject = null;
+    throw error;
+  }
+}
+
+async function waitForDecodedVideoFrame(
+  videoEl: HTMLVideoElement
+): Promise<void> {
+  const initialTime = videoEl.currentTime;
+  const timeoutMs = 5000;
+  const pollIntervalMs = 50;
+
+  await new Promise<void>((resolve, reject) => {
+    const intervalId = window.setInterval(() => {
+      if (
+        videoEl.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA &&
+        videoEl.videoWidth > 0 &&
+        videoEl.currentTime > initialTime
+      ) {
+        window.clearInterval(intervalId);
+        window.clearTimeout(timeoutId);
+        resolve();
+      }
+    }, pollIntervalMs);
+
+    const timeoutId = window.setTimeout(() => {
+      window.clearInterval(intervalId);
+      reject(
+        new Error(
+          "The camera stream started but did not produce a decoded video frame within 5 seconds."
+        )
+      );
+    }, timeoutMs);
+  });
 }
 
 export function stopWebcamStream(stream: MediaStream | null): void {

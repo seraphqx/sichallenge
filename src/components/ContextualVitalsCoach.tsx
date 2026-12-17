@@ -1,10 +1,10 @@
 /**
- * Provides context-tagged wellness coaching using a local fallback by default;
- * only consented numeric vitals go to a configured provider, never video or face data.
+ * Provides context-tagged wellness coaching from locally supplied vital metrics.
+ * The rule-based explanation runs in-browser and never sends biometrics to a server.
  */
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Activity, LockKeyhole, Sparkles } from "lucide-react";
 import {
   createLocalVitalsFallback,
@@ -30,38 +30,10 @@ export function ContextualVitalsCoach({
   signalReady,
 }: ContextualVitalsCoachProps) {
   const [context, setContext] = useState<VitalsContext>("Resting");
-  const [providerConfigured, setProviderConfigured] = useState(false);
-  const [privacyAcknowledged, setPrivacyAcknowledged] = useState(false);
-  const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<VitalsCoachResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    let active = true;
-    fetch("/api/vitals-coach", { cache: "no-store" })
-      .then(async (response) => {
-        if (!response.ok) throw new Error("Configuration status unavailable.");
-        const status: unknown = await response.json();
-        if (
-          status &&
-          typeof status === "object" &&
-          "configured" in status &&
-          typeof status.configured === "boolean" &&
-          active
-        ) {
-          setProviderConfigured(status.configured);
-        }
-      })
-      .catch(() => {
-        if (active) setProviderConfigured(false);
-      });
-
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  const analyzeVitals = async () => {
+  const analyzeVitals = () => {
     if (!signalReady || bpm <= 0 || rmssd <= 0) {
       setError("Wait for a live, quality-gated BPM and RMSSD reading.");
       return;
@@ -69,74 +41,15 @@ export function ContextualVitalsCoach({
     setError(null);
     setResult(null);
 
-    if (!providerConfigured) {
-      setResult(
-        createLocalVitalsFallback({
-          bpm,
-          rmssd,
-          confidencePercent,
-          context,
-        })
-      );
-      return;
-    }
-
-    if (!privacyAcknowledged) {
-      setError("Confirm the numeric-only data sharing notice before using remote AI.");
-      return;
-    }
-
-    setLoading(true);
-    try {
-      const response = await fetch("/api/vitals-coach", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        cache: "no-store",
-        body: JSON.stringify({
-          bpm,
-          rmssd,
-          confidencePercent,
-          context,
-        }),
-      });
-      const payload: unknown = await response.json();
-      if (!response.ok) {
-        const message =
-          payload &&
-          typeof payload === "object" &&
-          "error" in payload &&
-          typeof payload.error === "string"
-            ? payload.error
-            : "Contextual AI analysis failed.";
-        throw new Error(message);
-      }
-      if (
-        !payload ||
-        typeof payload !== "object" ||
-        !("explanation" in payload) ||
-        typeof payload.explanation !== "string" ||
-        !("recoveryTip" in payload) ||
-        typeof payload.recoveryTip !== "string"
-      ) {
-        throw new Error("The contextual AI response was incomplete.");
-      }
-      setResult({
-        explanation: payload.explanation,
-        recoveryTip: payload.recoveryTip,
-        source: "configured-ai",
-      });
-    } catch (caught) {
-      setError(
-        caught instanceof Error
-          ? caught.message
-          : "Contextual AI analysis failed."
-      );
-    } finally {
-      setLoading(false);
-    }
+    setResult(
+      createLocalVitalsFallback({
+        bpm,
+        rmssd,
+        confidencePercent,
+        context,
+      })
+    );
   };
-
-  const remoteConfigured = providerConfigured;
 
   return (
     <section
@@ -180,10 +93,10 @@ export function ContextualVitalsCoach({
         <button
           type="button"
           onClick={analyzeVitals}
-          disabled={loading || !signalReady || mode !== "webcam"}
+          disabled={!signalReady || mode !== "webcam"}
           className="self-end rounded-lg bg-violet-400 px-4 py-2.5 text-xs font-semibold text-slate-950 transition-colors hover:bg-violet-300 disabled:cursor-not-allowed disabled:opacity-45"
         >
-          {loading ? "Analyzing…" : "Analyze My Vitals"}
+          Analyze My Vitals
         </button>
       </div>
 
@@ -199,28 +112,11 @@ export function ContextualVitalsCoach({
         </span>
       </div>
 
-      {remoteConfigured ? (
-        <label className="mt-3 flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 text-[10px] leading-relaxed text-amber-100">
-          <input
-            type="checkbox"
-            checked={privacyAcknowledged}
-            onChange={(event) => setPrivacyAcknowledged(event.target.checked)}
-            className="mt-0.5 accent-amber-400"
-          />
-          <span>
-            I understand that clicking Analyze sends only BPM, RMSSD,
-            confidence, and my context tag to the configured AI provider through
-            this app&apos;s server. No video, landmarks, name, or skin-tone
-            category is sent. I can use local processing without this analysis.
-          </span>
-        </label>
-      ) : (
-        <p className="mt-3 flex items-start gap-2 rounded-lg border border-emerald-500/25 bg-emerald-500/5 p-3 text-[10px] leading-relaxed text-emerald-100">
-          <LockKeyhole className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-          No AI provider key is configured. Analysis uses an on-device
-          rule-based explanation; no vitals are sent to the coach endpoint.
-        </p>
-      )}
+      <p className="mt-3 flex items-start gap-2 rounded-lg border border-emerald-500/25 bg-emerald-500/5 p-3 text-[10px] leading-relaxed text-emerald-100">
+        <LockKeyhole className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+        This explanation uses local rules in your browser. No vitals are sent
+        to an AI service or server.
+      </p>
 
       {mode === "demo" && (
         <p className="mt-2 text-[10px] text-amber-200">
@@ -258,9 +154,8 @@ export function ContextualVitalsCoach({
             </p>
           </div>
           <p className="sm:col-span-2 text-[9px] text-slate-500">
-            {result.source === "local-fallback"
-              ? "Generated locally from broad, non-diagnostic rules."
-              : "Generated by the configured AI provider from numeric inputs only; model output can be inaccurate."}
+            Generated locally from broad, non-diagnostic rules; this is not a
+            clinical interpretation.
           </p>
         </div>
       )}

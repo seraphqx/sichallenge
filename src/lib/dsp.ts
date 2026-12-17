@@ -75,8 +75,8 @@ export function resampleUniform(
 
 /**
  * Plane-Orthogonal-to-Skin (POS) algorithm (Wang et al., IEEE TBME 2017).
- * Cancels specular reflection and ambient illumination fluctuations via orthogonal
- * chrominance projection and sliding overlap-add alpha tuning.
+ * Combines normalized color traces to reduce some common-mode illumination
+ * variation; it cannot fully remove motion, exposure, or specular artifacts.
  */
 export function computePOS(
   r: readonly number[],
@@ -93,6 +93,7 @@ export function computePOS(
   }
 
   const H = new Float64Array(n);
+  const overlapCounts = new Float64Array(n);
   const s1 = new Float64Array(winLen);
   const s2 = new Float64Array(winLen);
 
@@ -150,8 +151,14 @@ export function computePOS(
     hMean /= winLen;
 
     for (let i = 0; i < winLen; i++) {
-      H[start + i] += s1[i] + alpha * s2[i] - hMean;
+      const sampleIndex = start + i;
+      H[sampleIndex] += s1[i] + alpha * s2[i] - hMean;
+      overlapCounts[sampleIndex]++;
     }
+  }
+
+  for (let i = 0; i < n; i++) {
+    if (overlapCounts[i] > 0) H[i] /= overlapCounts[i];
   }
 
   // Standardize output to zero mean / unit variance when active
@@ -623,26 +630,6 @@ export function classifySignalQuality(
   return "LOCKED";
 }
 
-export function sanitizeRgbChannels(
-  r: number[],
-  g: number[],
-  b: number[]
-): void {
-  const n = Math.min(r.length, g.length, b.length);
-  if (n < 3) return;
-  for (const ch of [r, g, b]) {
-    for (let i = 1; i < n; i++) {
-      const prev = ch[i - 1];
-      if (prev <= 1e-3) continue;
-      const maxStep = prev * 0.08; // clamp sudden >8% frame-to-frame exposure/motion jumps
-      const diff = ch[i] - prev;
-      if (Math.abs(diff) > maxStep) {
-        ch[i] = prev + Math.sign(diff) * maxStep;
-      }
-    }
-  }
-}
-
 export function smoothDspTelemetry(
   prev: DspTelemetry | null,
   next: DspTelemetry
@@ -829,7 +816,6 @@ export function processRppgWindow(
     };
   }
 
-  sanitizeRgbChannels(uniform.r, uniform.g, uniform.b);
   const posSignal = computePOS(uniform.r, uniform.g, uniform.b, targetFs);
   const bvpWaveform = bandpassButterworthZeroPhase(posSignal, targetFs);
   const spectral = analyzeSpectrum(bvpWaveform, targetFs);
@@ -951,7 +937,6 @@ export function processMultiRoiRppgWindow(
       alignedB[i] = s0.b + (s1.b - s0.b) * alpha;
     }
 
-    sanitizeRgbChannels(alignedR, alignedG, alignedB);
     const pos = computePOS(alignedR, alignedG, alignedB, targetFs);
     const bvp = bandpassButterworthZeroPhase(pos, targetFs);
     const spec = analyzeSpectrum(bvp, targetFs);
@@ -1117,6 +1102,7 @@ export function getLightingCondition(
 }
 
 export interface SignalGateResult {
+  signalUsable: boolean;
   passed: boolean;
   reason: string;
   snrDb: number | null;
@@ -1131,7 +1117,11 @@ export function assessSignalGate(
   >,
   ocular: Pick<
     OcularMetrics,
-    "faceDetected" | "ambientLuma" | "motionArtifact"
+    | "faceDetected"
+    | "ambientLuma"
+    | "motionArtifact"
+    | "cameraFrameAgeMs"
+    | "cameraFrameRateHz"
   >
 ): SignalGateResult {
   const snrDb = estimateSnrDb(telemetry.spectrum);
@@ -1143,19 +1133,40 @@ export function assessSignalGate(
       100
   );
   let reason = "Signal and spectral gates passed";
+  let signalUsable = true;
 
   if (telemetry.stabilizing || ocular.motionArtifact) {
     reason = "Hold still — stabilizing after head movement";
+    signalUsable = false;
+  } else if (
+    ocular.cameraFrameAgeMs !== undefined &&
+    ocular.cameraFrameAgeMs > 1500
+  ) {
+    reason = Number.isFinite(ocular.cameraFrameAgeMs)
+      ? `No new camera frame for ${(ocular.cameraFrameAgeMs / 1000).toFixed(1)} seconds`
+      : "No camera frame has arrived";
+    signalUsable = false;
+  } else if (
+    ocular.cameraFrameRateHz !== undefined &&
+    ocular.cameraFrameRateHz > 0 &&
+    ocular.cameraFrameRateHz < 12
+  ) {
+    reason = `Camera frame rate is too low (${ocular.cameraFrameRateHz.toFixed(1)} fps; need at least 12 fps)`;
+    signalUsable = false;
   } else if (!ocular.faceDetected) {
     reason = "No face detected";
+    signalUsable = false;
   } else if (telemetry.signalQuality !== "LOCKED") {
     reason = `DSP quality is ${telemetry.signalQuality.toLowerCase()}`;
+    signalUsable = false;
   } else if (snrDb === null) {
     reason = "Spectral SNR unavailable";
+    signalUsable = false;
   } else if (snrDb < MIN_GATE_SNR_DB) {
     reason = `Spectral SNR below ${MIN_GATE_SNR_DB} dB`;
+    signalUsable = false;
   } else if (confidencePercent < 60) {
-    reason = "Signal confidence below 60% — reading paused";
+    reason = "Signal checks pass; low confidence score — interpretation paused";
   } else if (lightingCondition === "dim") {
     reason = "Signal quality passed; frame-corner light is dim";
   } else if (lightingCondition === "bright") {
@@ -1163,9 +1174,8 @@ export function assessSignalGate(
   }
 
   return {
-    passed:
-      reason === "Signal and spectral gates passed" ||
-      reason.startsWith("Signal quality passed;"),
+    signalUsable,
+    passed: signalUsable && confidencePercent >= 60,
     reason,
     snrDb,
     confidencePercent,

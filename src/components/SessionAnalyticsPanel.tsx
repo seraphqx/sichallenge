@@ -1,3 +1,7 @@
+/**
+ * Displays and exports the user's in-memory session snapshots and reset records.
+ * Receives page-local observations and never persists or transmits biometric data.
+ */
 "use client";
 
 import React, { useMemo, useState } from "react";
@@ -87,7 +91,7 @@ export function SessionAnalyticsPanel({
           <div>
             <div className="flex items-center gap-2">
               <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-200">
-                Session Analytics — Brain Battery &amp; Focus Timeline
+                Session Analytics — Signal &amp; Focus Timeline
               </h2>
               {expanded ? (
                 <ChevronUp className="h-3.5 w-3.5 text-slate-400" />
@@ -96,7 +100,7 @@ export function SessionAnalyticsPanel({
               )}
             </div>
             <p className="text-[11px] text-slate-400">
-              100% local `localStorage` 1-min snapshots ·{" "}
+              In-memory, 1-min snapshots ·{" "}
               {summary.bestHourLabel
                 ? `Peak focus hour: ${summary.bestHourLabel}`
                 : "Recording automatic 1-minute study intervals"}
@@ -130,7 +134,7 @@ export function SessionAnalyticsPanel({
           {snapshots.length > 0 && (
             <button
               onClick={onClearHistory}
-              title="Clear local session history"
+              title="Clear in-memory session history"
               className="rounded-lg border border-slate-800 p-1.5 text-slate-400 hover:bg-slate-800 hover:text-rose-300"
             >
               <Trash2 className="h-3.5 w-3.5" />
@@ -157,7 +161,7 @@ export function SessionAnalyticsPanel({
 
             <div className="rounded-lg border border-slate-800 bg-[#070b15] p-3">
               <div className="font-mono text-[10px] uppercase text-slate-500">
-                Load / Fatigue Windows
+                Exploratory Load-like / Fatigue-like Windows
               </div>
               <div className="mt-1 font-mono text-xl font-bold tabular-nums text-amber-300">
                 {summary.peakLoadWindows.length}
@@ -197,28 +201,28 @@ export function SessionAnalyticsPanel({
           <div className="rounded-lg border border-slate-800 bg-[#070b15] p-3">
             <div className="mb-2 flex items-center justify-between text-[11px] text-slate-400">
               <span className="font-mono uppercase tracking-wider text-slate-500">
-                Brain Battery &amp; Cognitive State Timeline (RMSSD Bars)
+                Exploratory Model-State Timeline (RMSSD Bars)
               </span>
               <div className="flex items-center gap-3 font-mono text-[10px]">
                 <span className="flex items-center gap-1 text-emerald-300">
                   <span className="h-2 w-2 rounded-full bg-emerald-400" />
-                  Flow
+                  Focused-like
                 </span>
                 <span className="flex items-center gap-1 text-rose-300">
                   <span className="h-2 w-2 rounded-full bg-rose-400" />
-                  Stress
+                  Load-like
                 </span>
                 <span className="flex items-center gap-1 text-amber-300">
                   <span className="h-2 w-2 rounded-full bg-amber-400" />
-                  Fatigue
+                  Fatigue-like
                 </span>
               </div>
             </div>
 
             {recentSnapshots.length === 0 ? (
               <div className="flex h-20 items-center justify-center text-xs text-slate-500">
-                Snapshots are logged automatically every 60 seconds (or click
-                &ldquo;Log Snapshot&rdquo; to record one right now).
+                Snapshots are kept only while this page is open and logged
+                automatically every 60 seconds (or use &ldquo;Log Snapshot&rdquo;).
               </div>
             ) : (
               <div className="flex h-24 items-end gap-1.5 pt-2">
@@ -257,6 +261,11 @@ export function SessionAnalyticsPanel({
               </div>
             )}
           </div>
+          <p className="text-[10px] leading-relaxed text-slate-500">
+            Model-state labels come from illustrative, unvalidated weights.
+            They are not diagnoses or validated measures of focus, stress, or
+            fatigue.
+          </p>
         </div>
       )}
     </section>

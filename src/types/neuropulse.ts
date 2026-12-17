@@ -80,6 +80,8 @@ export interface OcularMetrics {
   faceWidthRatio?: number;
   headMotionVelocity?: number;
   motionArtifact?: boolean;
+  cameraFrameAgeMs?: number;
+  cameraFrameRateHz?: number;
 }
 
 export interface FeatureImportanceItem {

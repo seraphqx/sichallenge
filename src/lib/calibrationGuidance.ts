@@ -39,12 +39,9 @@ export function getCalibrationGuidance(
   if (!ocular.faceDetected) {
     return {
       message: ocular.ambientLuma < 58
-        ? screenFillLightEnabled
-          ? "No face is visible and the camera view is dim. Add a lamp in front of you, then center your face and uncover the lens."
-          : "No face is visible and the camera view is dim. Screen fill has been enabled; center your face in the frame and uncover the lens."
+        ? "No face is visible and the camera view is dim. Add a steady lamp in front of you, then center your face and uncover the lens."
         : "No face is visible to the camera. Center your face in the frame and uncover the lens.",
-      enableScreenFillLight:
-        ocular.ambientLuma < 58 && !screenFillLightEnabled,
+      enableScreenFillLight: false,
       canCollectSample: false,
     };
   }
@@ -88,23 +85,23 @@ export function getCalibrationGuidance(
   if (ocular.ambientLuma < 58 || /low light/i.test(gate.reason)) {
     return {
       message: screenFillLightEnabled
-        ? "Frame-corner lighting is still dim with screen fill on. Add a steady lamp in front of you if the pulse remains noisy."
-        : "Frame-corner lighting is dim. Screen fill has been enabled; add a steady lamp in front of you if the pulse remains noisy.",
-      enableScreenFillLight: !screenFillLightEnabled,
-      canCollectSample: gate.passed,
+        ? "Frame-corner lighting is still dim. Display fill may change camera exposure; use steady front lighting and restart calibration after any lighting change."
+        : "Frame-corner lighting is dim. Add a steady lamp in front of you; avoid changing lighting during calibration.",
+      enableScreenFillLight: false,
+      canCollectSample: gate.signalUsable,
     };
   }
 
   if (
-    !gate.passed &&
+    !gate.signalUsable &&
     ocular.roiLuma !== undefined &&
     ocular.roiLuma < 50
   ) {
     return {
       message: screenFillLightEnabled
-        ? "The face ROI has very low reflected light, so the pulse is hard to distinguish from sensor noise. Screen fill is on; add a steady light in front of you if possible."
-        : "The face ROI has very low reflected light, so the pulse is hard to distinguish from sensor noise. Screen fill has been enabled; add a steady light in front of you if possible.",
-      enableScreenFillLight: !screenFillLightEnabled,
+        ? "The pulse remains hard to distinguish from sensor noise. Display fill may change camera exposure; use steady front lighting and restart calibration after any lighting change."
+        : "The pulse remains hard to distinguish from sensor noise. Add a steady light in front of you and keep lighting stable; this is a signal-quality warning, not a skin-tone rejection.",
+      enableScreenFillLight: false,
       canCollectSample: false,
     };
   }
@@ -114,7 +111,7 @@ export function getCalibrationGuidance(
       message:
         "Frame corners are very bright. Check that the face itself is not washed out; move away from direct sun if facial pixels are clipped.",
       enableScreenFillLight: false,
-      canCollectSample: gate.passed,
+      canCollectSample: gate.signalUsable,
     };
   }
 
@@ -127,7 +124,15 @@ export function getCalibrationGuidance(
     };
   }
 
-  if (/snr|spectral|confidence/i.test(gate.reason)) {
+  if (gate.signalUsable && !gate.passed) {
+    return {
+      message: `Signal checks pass (SNR ${gate.snrDb?.toFixed(1) ?? "--"} dB), but the prototype confidence score is ${gate.confidencePercent}%. Calibration can continue; model interpretation remains paused until the score reaches 60%.`,
+      enableScreenFillLight: false,
+      canCollectSample: true,
+    };
+  }
+
+  if (!gate.signalUsable && /snr|spectral|confidence/i.test(gate.reason)) {
     return {
       message:
         "The face is visible but the pulse pattern is too noisy to trust. Sit still, face the camera, and use steady front lighting for several seconds.",
@@ -157,6 +162,6 @@ export function getCalibrationGuidance(
     message:
       "Signal is usable. Sit comfortably, breathe normally, and keep a steady position while samples are collected.",
     enableScreenFillLight: false,
-    canCollectSample: true,
+    canCollectSample: gate.signalUsable,
   };
 }

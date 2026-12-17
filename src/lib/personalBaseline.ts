@@ -34,7 +34,12 @@ export function getPersonalCalibrationPhase(
   sampleCount: number,
   elapsedMs: number
 ): "collecting" | "ready" | "timed-out" {
-  if (sampleCount >= PERSONAL_CALIBRATION_MIN_SAMPLES) return "ready";
+  if (
+    sampleCount >= PERSONAL_CALIBRATION_MIN_SAMPLES &&
+    elapsedMs >= PERSONAL_CALIBRATION_DURATION_MS
+  ) {
+    return "ready";
+  }
   if (elapsedMs >= PERSONAL_CALIBRATION_MAX_DURATION_MS) return "timed-out";
   return "collecting";
 }

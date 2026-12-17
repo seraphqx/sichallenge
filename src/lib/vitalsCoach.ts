@@ -1,6 +1,6 @@
 /**
- * Defines the contextual vitals request/response contract and on-device fallback;
- * fallback calculations use only supplied numbers and never call a remote service.
+ * Defines local contextual-coach inputs and a rule-based wellness explanation.
+ * It processes numbers supplied by the browser and never calls a remote service.
  */
 export const VITALS_CONTEXTS = [
   "Resting",
@@ -22,7 +22,7 @@ export interface VitalsCoachInput {
 export interface VitalsCoachResponse {
   explanation: string;
   recoveryTip: string;
-  source: "local-fallback" | "configured-ai";
+  source: "local-fallback";
 }
 
 export function isVitalsContext(value: unknown): value is VitalsContext {

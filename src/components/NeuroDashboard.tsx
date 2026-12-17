@@ -74,9 +74,6 @@ import {
 import {
   appendBreathingReset,
   appendSessionSnapshot,
-  clearSessionAnalytics,
-  loadBreathingResets,
-  loadSessionSnapshots,
 } from "@/lib/sessionAnalytics";
 import type {
   BreathingResetRecord,
@@ -226,6 +223,8 @@ export function NeuroDashboard() {
   const calibrationStartedAtRef = useRef<number | null>(null);
   const lastCalibrationSampleAtRef = useRef(0);
   const lastCameraFrameAtRef = useRef(0);
+  const cameraFrameRateRef = useRef(0);
+  const screenFillLightRef = useRef(false);
   const beginPersonalCalibration = useCallback(() => {
     workerRef.current?.postMessage({ type: "reset" });
     ocularTrackerRef.current.reset();
@@ -276,6 +275,14 @@ export function NeuroDashboard() {
   }, [telemetry]);
 
   useEffect(() => {
+    cameraFrameRateRef.current = cameraFrameRate;
+  }, [cameraFrameRate]);
+
+  useEffect(() => {
+    screenFillLightRef.current = screenFillLight;
+  }, [screenFillLight]);
+
+  useEffect(() => {
     personalBaselineRef.current = null;
     calibrationSamplesRef.current = [];
     calibrationStartedAtRef.current = null;
@@ -302,20 +309,19 @@ export function NeuroDashboard() {
         const guidance = getCalibrationGuidance(
           gate,
           oc,
-          cameraFrameRate,
-          screenFillLight,
+          cameraFrameRateRef.current,
+          screenFillLightRef.current,
           lastCameraFrameAtRef.current > 0
             ? now - lastCameraFrameAtRef.current
             : Number.POSITIVE_INFINITY
         );
-        if (guidance.enableScreenFillLight) setScreenFillLight(true);
         const sample = {
           bpm: tel.bpm,
           rmssd: tel.rmssd,
           blinkRate: oc.blinkRate,
         };
         if (
-          gate.passed &&
+          gate.signalUsable &&
           guidance.canCollectSample &&
           isValidPersonalBaselineSample(sample)
         ) {
@@ -349,22 +355,19 @@ export function NeuroDashboard() {
     }, 250);
 
     return () => window.clearInterval(timer);
-  }, [calibrationStatus, cameraFrameRate, screenFillLight]);
+  }, [calibrationStatus]);
 
   // Initialize TensorFlow.js Cognitive Classifier & rPPG DSP Web Worker once
   useEffect(() => {
     let active = true;
 
-    // Hydrate localStorage session analytics & Notification permission safely post-mount
-    Promise.resolve().then(() => {
+    queueMicrotask(() => {
       if (!active) return;
-      setSnapshots(loadSessionSnapshots());
-      setBreathingResets(loadBreathingResets());
-      if (typeof Notification === "undefined") {
-        setNotifPermission("unsupported");
-      } else {
-        setNotifPermission(Notification.permission);
-      }
+      setNotifPermission(
+        typeof Notification === "undefined"
+          ? "unsupported"
+          : Notification.permission
+      );
     });
 
     const classifier = new NeuroCognitiveClassifier();
@@ -395,9 +398,22 @@ export function NeuroDashboard() {
         demoFrameRunnerRef.current?.(hbNow);
         webcamFrameRunnerRef.current?.(hbNow, true);
 
-        // Unthrottled 1 Hz companion tick (runs even when tab is occluded/backgrounded)
+        // Keep frame freshness current even when the camera or browser stops delivering frames.
         if (hbNow - lastSecTickMs >= 1000) {
           lastSecTickMs = hbNow;
+          if (modeRef.current === "webcam") {
+            const cameraFrameAgeMs =
+              lastCameraFrameAtRef.current > 0
+                ? hbNow - lastCameraFrameAtRef.current
+                : Number.POSITIVE_INFINITY;
+            const currentOcular = {
+              ...ocularLatestRef.current,
+              cameraFrameAgeMs,
+            };
+            ocularLatestRef.current = currentOcular;
+            setOcular(currentOcular);
+          }
+
           setStudySeconds((s) => s + 1);
           const nextFocusElapsed = focusElapsedRef.current + 1;
           focusElapsedRef.current = nextFocusElapsed;
@@ -451,23 +467,29 @@ export function NeuroDashboard() {
             );
           }
 
-          // Automatic 1-minute downsampled localStorage session snapshot
+          // Keep downsampled research summaries in memory only.
           if (hbNow - lastSnapshotLogMs >= 60_000) {
             const tel = telemetryLatestRef.current;
             const oc = ocularLatestRef.current;
             const pred = getLatestPrediction();
-            if (tel.bpm > 0 && oc.faceDetected && pred) {
+            if (
+              tel.bpm > 0 &&
+              oc.faceDetected &&
+              pred &&
+              assessSignalGate(tel, oc).passed
+            ) {
               lastSnapshotLogMs = hbNow;
-              const nextList = appendSessionSnapshot({
-                timestamp: Date.now(),
-                bpm: tel.bpm,
-                rmssd: tel.rmssd,
-                vagalToneScore: tel.vagalToneScore,
-                cognitiveState: pred.state,
-                postureScore: oc.postureScore,
-                breathingResetActive: cfg.breathingActiveAny,
-              });
-              setSnapshots(nextList);
+              setSnapshots((current) =>
+                appendSessionSnapshot(current, {
+                  timestamp: Date.now(),
+                  bpm: tel.bpm,
+                  rmssd: tel.rmssd,
+                  vagalToneScore: tel.vagalToneScore,
+                  cognitiveState: pred.state,
+                  postureScore: oc.postureScore,
+                  breathingResetActive: cfg.breathingActiveAny,
+                })
+              );
             }
           }
         }
@@ -589,6 +611,9 @@ export function NeuroDashboard() {
     let lastFrameRateUpdateMs = 0;
     let lastVideoCurrentTime = -1;
     const cameraFrameTimestamps: number[] = [];
+    let measuredCameraFrameRateHz = 0;
+    let activeTrack: MediaStreamTrack | null = null;
+    let trackEndedHandler: (() => void) | null = null;
     const activeVideoEl = videoRef.current as
       | (HTMLVideoElement & {
           cancelVideoFrameCallback?: (id: number) => void;
@@ -619,21 +644,18 @@ export function NeuroDashboard() {
       ) {
         cameraFrameTimestamps.shift();
       }
-      if (now - lastFrameRateUpdateMs >= 1000) {
-        lastFrameRateUpdateMs = now;
+      if (cameraFrameTimestamps.length > 1) {
         const first = cameraFrameTimestamps[0];
         const last = cameraFrameTimestamps[cameraFrameTimestamps.length - 1];
         const elapsedSec = (last - first) / 1000;
-        setCameraFrameRate(
-          elapsedSec > 0
-            ? Number(
-                (
-                  (cameraFrameTimestamps.length - 1) /
-                  elapsedSec
-                ).toFixed(1)
-              )
-            : 0
-        );
+        if (elapsedSec > 0) {
+          measuredCameraFrameRateHz =
+            (cameraFrameTimestamps.length - 1) / elapsedSec;
+        }
+      }
+      if (now - lastFrameRateUpdateMs >= 1000) {
+        lastFrameRateUpdateMs = now;
+        setCameraFrameRate(Number(measuredCameraFrameRateHz.toFixed(1)));
       }
 
       const detection = lowLightEnhancerRef.current
@@ -644,6 +666,8 @@ export function NeuroDashboard() {
       const nextOcular = ocularTrackerRef.current.update(result, now);
       nextOcular.ambientLuma = detection.ambientLuma;
       nextOcular.isLowLight = detection.isLowLight;
+      nextOcular.cameraFrameAgeMs = 0;
+      nextOcular.cameraFrameRateHz = measuredCameraFrameRateHz;
       const landmarks = result.faceLandmarks?.[0] ?? null;
       let samplePosted = false;
 
@@ -736,6 +760,21 @@ export function NeuroDashboard() {
           return;
         }
         streamRef.current = stream;
+        activeTrack = stream.getVideoTracks()[0] ?? null;
+        if (!activeTrack) {
+          stopWebcamStream(stream);
+          streamRef.current = null;
+          throw new Error("The selected camera did not provide a video track.");
+        }
+        trackEndedHandler = () => {
+          setWebcamError("The camera stream stopped. Reconnect it and restart calibration.");
+          setWebcamStatus("error");
+          setCalibrationStatus("insufficient");
+          setCalibrationGateReason("The camera stopped delivering video frames.");
+          stopWebcamStream(streamRef.current);
+          streamRef.current = null;
+        };
+        activeTrack.addEventListener("ended", trackEndedHandler);
         setWebcamStatus("active");
         beginPersonalCalibration();
 
@@ -777,6 +816,9 @@ export function NeuroDashboard() {
     return () => {
       cancelled = true;
       webcamFrameRunnerRef.current = null;
+      if (activeTrack && trackEndedHandler) {
+        activeTrack.removeEventListener("ended", trackEndedHandler);
+      }
       cancelAnimationFrame(rafId);
       if (
         activeVideoEl &&
@@ -785,7 +827,11 @@ export function NeuroDashboard() {
       ) {
         activeVideoEl.cancelVideoFrameCallback(rvfcId);
       }
-      stopWebcamStream(streamRef.current);
+      const currentStream = streamRef.current;
+      stopWebcamStream(currentStream);
+      if (activeVideoEl?.srcObject === currentStream) {
+        activeVideoEl.srcObject = null;
+      }
       streamRef.current = null;
     };
   }, [mode, beginPersonalCalibration]);
@@ -807,7 +853,7 @@ export function NeuroDashboard() {
   );
 
   const handleBreathingComplete = useCallback((record: BreathingResetRecord) => {
-    setBreathingResets(appendBreathingReset(record));
+    setBreathingResets((current) => appendBreathingReset(current, record));
   }, []);
 
   const handleRequestNotifications = async () => {
@@ -819,13 +865,20 @@ export function NeuroDashboard() {
     setNotifPermission(perm);
   };
 
+  const toggleScreenFillLight = () => {
+    setScreenFillLight((current) => !current);
+    if (mode === "webcam" && webcamStatus === "active") {
+      beginPersonalCalibration();
+    }
+  };
+
   const handleCaptureSnapshotNow = () => {
     const tel = telemetryLatestRef.current;
     const oc = ocularLatestRef.current;
     const pred = prediction;
-    if (tel.bpm <= 0 || !pred) return;
-    setSnapshots(
-      appendSessionSnapshot({
+    if (tel.bpm <= 0 || !pred || !assessSignalGate(tel, oc).passed) return;
+    setSnapshots((current) =>
+      appendSessionSnapshot(current, {
         timestamp: Date.now(),
         bpm: tel.bpm,
         rmssd: tel.rmssd,
@@ -838,7 +891,6 @@ export function NeuroDashboard() {
   };
 
   const handleClearSessionHistory = () => {
-    clearSessionAnalytics();
     setSnapshots([]);
     setBreathingResets([]);
   };
@@ -890,10 +942,39 @@ export function NeuroDashboard() {
     }
   };
 
+  const measuredSignalGate = assessSignalGate(telemetry, ocular);
+  const signalGate =
+    mode === "webcam"
+      ? measuredSignalGate
+      : {
+          ...measuredSignalGate,
+          passed: false,
+          reason: "Synthetic demo is not a physiological measurement",
+        };
   const qualityBadge =
     telemetry.stabilizing || ocular.motionArtifact
       ? {
           text: "STABILIZING · HEAD MOTION",
+          cls: "border-amber-500/40 bg-amber-500/15 text-amber-200",
+        }
+      : ocular.cameraFrameAgeMs !== undefined &&
+        ocular.cameraFrameAgeMs > 1500
+      ? {
+          text: "CAMERA FRAME STALLED · READINGS PAUSED",
+          cls: "border-amber-500/40 bg-amber-500/15 text-amber-200",
+        }
+      : ocular.cameraFrameRateHz !== undefined &&
+        ocular.cameraFrameRateHz > 0 &&
+        ocular.cameraFrameRateHz < 12
+      ? {
+          text: "LOW CAMERA RATE · READINGS PAUSED",
+          cls: "border-amber-500/40 bg-amber-500/15 text-amber-200",
+        }
+      : mode === "webcam" &&
+        signalGate.signalUsable &&
+        !signalGate.passed
+      ? {
+          text: "SIGNAL USABLE · LOW CONFIDENCE · MODEL PAUSED",
           cls: "border-amber-500/40 bg-amber-500/15 text-amber-200",
         }
       : telemetry.signalQuality === "LOCKED"
@@ -907,7 +988,7 @@ export function NeuroDashboard() {
             cls: "border-sky-500/40 bg-sky-500/15 text-sky-300",
           }
         : {
-            text: "POOR SIGNAL · CHECK LIGHTING",
+            text: "SIGNAL NOT USABLE · SEE QUALITY HUD",
             cls: "border-amber-500/40 bg-amber-500/15 text-amber-300",
           };
 
@@ -917,18 +998,14 @@ export function NeuroDashboard() {
       : prediction?.state === "stress"
         ? "text-rose-400 border-rose-500/35 bg-rose-500/10"
         : "text-amber-400 border-amber-500/35 bg-amber-500/10";
-  const measuredSignalGate = assessSignalGate(telemetry, ocular);
-  const signalGate =
-    mode === "webcam"
-      ? measuredSignalGate
-      : { ...measuredSignalGate, passed: false, reason: "Synthetic demo is not a physiological measurement" };
+  const calibrationSamplePercent =
+    (calibrationProgress.validSamples / PERSONAL_CALIBRATION_MIN_SAMPLES) *
+    100;
+  const calibrationTimePercent =
+    (calibrationProgress.elapsedMs / PERSONAL_CALIBRATION_DURATION_MS) * 100;
   const calibrationPercent = Math.min(
     100,
-    Math.round(
-      (calibrationProgress.validSamples /
-        PERSONAL_CALIBRATION_MIN_SAMPLES) *
-        100
-    )
+    Math.round(Math.min(calibrationSamplePercent, calibrationTimePercent))
   );
   const focusRemaining = Math.max(0, focusTargetSec - focusElapsedSec);
   const focusProgress = Math.min(
@@ -942,12 +1019,15 @@ export function NeuroDashboard() {
     prediction.cognitiveStrainIndex < 30;
   const liveMeasurementReady =
     mode === "webcam" &&
-    signalGate.passed &&
+    signalGate.signalUsable &&
     telemetry.bpm > 0 &&
     telemetry.rmssd > 0;
+  const inferenceReady = mode === "webcam" && signalGate.passed;
   const hrvTrendLabel =
     !liveMeasurementReady
       ? "Paused"
+      : !inferenceReady
+        ? "Low confidence · inference paused"
       : personalBaseline
         ? telemetry.rmssd < personalBaseline.rmssd * 0.7
           ? "Higher strain proxy"
@@ -975,9 +1055,9 @@ export function NeuroDashboard() {
         <div className="bg-emerald-950/50 border-b border-emerald-500/20 px-4 py-1.5 text-center text-[11px] font-medium text-emerald-200 flex items-center justify-center gap-2 flex-wrap">
           <Lock className="h-3.5 w-3.5 text-emerald-400 flex-shrink-0" />
           <span>
-            Camera, face, and pulse processing stays on-device; no video is
-            stored or sent. Optional AI shares numeric vitals only after
-            consent. Educational wellness prototype — not a medical device.
+            Camera, face, and pulse processing stays on-device; no video or
+            biometrics are uploaded or saved between page visits. Educational
+            wellness prototype — not a medical device.
           </span>
         </div>
 
@@ -1065,8 +1145,8 @@ export function NeuroDashboard() {
             </div>
 
             <button
-              onClick={() => setScreenFillLight((v) => !v)}
-              title="Use the display perimeter as a soft front light; calibration enables it automatically when the camera detects dim lighting"
+              onClick={toggleScreenFillLight}
+              title="Manually change display fill; live calibration restarts because this changes the camera scene"
               className={`flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors ${
                 screenFillLight
                   ? "border-amber-300/70 bg-amber-100 text-slate-950 shadow-[0_0_20px_rgba(253,230,138,0.35)]"
@@ -1130,7 +1210,8 @@ export function NeuroDashboard() {
                   <p className="mt-1 text-[10px] text-slate-400">
                   In-memory median · HR {personalBaseline.bpm} BPM · RMSSD{" "}
                   {personalBaseline.rmssd} ms · blink {personalBaseline.blinkRate}/min.
-                  The strain index now compares against these personal values.
+                  Model interpretation and coaching resume only when the
+                  confidence gate passes; tentative readings remain flagged.
                   </p>
                 ) : null
               ) : mode === "demo" ? (
@@ -1152,11 +1233,11 @@ export function NeuroDashboard() {
                 <>
                   <p className="mt-1 text-[10px] text-slate-400">
                     Sit at rest, keep your face visible, and breathe normally.
-                    Usually takes{" "}
-                    {PERSONAL_CALIBRATION_DURATION_MS / 1000} seconds; it can
-                    extend to {PERSONAL_CALIBRATION_MAX_DURATION_MS / 1000}{" "}
-                    seconds to collect {PERSONAL_CALIBRATION_MIN_SAMPLES} stable
-                    samples.
+                    Calibration requires at least{" "}
+                    {PERSONAL_CALIBRATION_DURATION_MS / 1000} seconds and{" "}
+                    {PERSONAL_CALIBRATION_MIN_SAMPLES} quality-gated samples; it
+                    can extend to{" "}
+                    {PERSONAL_CALIBRATION_MAX_DURATION_MS / 1000} seconds.
                     Only signal-gated measurements stay in this page&apos;s memory.
                   </p>
                   {calibrationStatus === "calibrating" && (
@@ -1187,6 +1268,7 @@ export function NeuroDashboard() {
                     {PERSONAL_CALIBRATION_MIN_SAMPLES} usable samples ·{" "}
                     {Math.floor(calibrationProgress.elapsedMs / 1000)}/
                     {PERSONAL_CALIBRATION_MAX_DURATION_MS / 1000} sec
+                    {" · "}minimum {PERSONAL_CALIBRATION_DURATION_MS / 1000} sec
                   </p>
                 </>
               )}
@@ -1231,8 +1313,9 @@ export function NeuroDashboard() {
                   Adaptive focus block
                 </div>
                 <p className="mt-1 text-[10px] text-slate-500">
-                  Flow extends the block in 5-minute increments. A break nudge
-                  requires sustained, quality-gated vagal suppression and ocular fatigue.
+                  A model-pattern extension uses quality-gated signals. Break
+                  nudges require sustained lower-than-baseline RMSSD plus
+                  ocular cues; you decide whether to take a break.
                 </p>
               </div>
               <span
@@ -1277,7 +1360,7 @@ export function NeuroDashboard() {
                 ? focusFlowActive
                   ? "Personalized live signals currently support a Flow-state extension."
                   : signalGate.passed
-                    ? "A brief stress estimate alone never triggers a break recommendation."
+                    ? "A brief model estimate alone never triggers a break suggestion."
                     : "Adaptive biometric nudges pause until the live signal gate passes."
                 : "Synthetic demo does not drive biometric focus extensions or break recommendations."}
             </p>
@@ -1306,7 +1389,7 @@ export function NeuroDashboard() {
             </div>
             <div className="mt-4 flex items-center justify-between border-t border-slate-800 pt-3 text-[10px]">
               <span className="text-slate-500">
-                HRV stress / recovery trend
+                RMSSD baseline deviation · not a stress diagnosis
               </span>
               <span
                 className={`font-medium ${
@@ -1321,7 +1404,7 @@ export function NeuroDashboard() {
               </span>
             </div>
             <div className="mt-4 flex items-center justify-between border-t border-slate-800 pt-3 text-[10px]">
-              <span className="text-slate-500">Eye fatigue (PERCLOS)</span>
+              <span className="text-slate-500">Estimated eye closure (PERCLOS)</span>
               <span className="font-mono tabular-nums text-slate-200">
                 {ocular.faceDetected ? `${ocular.perclos.toFixed(1)}%` : "--"}
               </span>
@@ -1361,7 +1444,7 @@ export function NeuroDashboard() {
           rmssd={telemetry.rmssd}
           confidencePercent={measuredSignalGate.confidencePercent}
           mode={mode}
-          signalReady={liveMeasurementReady}
+          signalReady={liveMeasurementReady && measuredSignalGate.passed}
         />
 
         {/* Background Study Companion Alert Toast */}
@@ -1473,16 +1556,10 @@ export function NeuroDashboard() {
             {mode === "webcam" && ocular.isLowLight && !screenFillLight && (
               <div className="flex items-center justify-between gap-2 rounded-lg border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">
                 <span>
-                  Frame-corner light is dim (Luma {ocular.ambientLuma}/255). Low-light
-                  gamma boost is active — turn on Screen Fill Light for cleaner
-                  pulse lock.
+                  Frame-corner light is dim (Luma {ocular.ambientLuma}/255).
+                  Add steady front lighting and avoid lighting changes during
+                  calibration. Manual display fill restarts calibration.
                 </span>
-                <button
-                  onClick={() => setScreenFillLight(true)}
-                  className="flex-shrink-0 rounded-md bg-amber-400 px-2.5 py-1 font-semibold text-slate-950 hover:bg-amber-300"
-                >
-                  Turn On
-                </button>
               </div>
             )}
 
@@ -1652,20 +1729,14 @@ export function NeuroDashboard() {
                     <div className="text-[10px] font-mono uppercase text-slate-500">
                       PERCLOS (30s)
                     </div>
-                    <div
-                      className={`mt-1 font-mono text-xl font-bold tabular-nums ${
-                        ocular.perclos >= 18
-                          ? "text-amber-400"
-                          : "text-slate-100"
-                      }`}
-                    >
+                    <div className="mt-1 font-mono text-xl font-bold tabular-nums text-slate-100">
                       {ocular.faceDetected ? ocular.perclos.toFixed(1) : "--"}
                       <span className="ml-0.5 text-xs font-normal text-slate-400">
                         %
                       </span>
                     </div>
                     <div className="mt-0.5 font-mono text-[10px] text-slate-500">
-                      Fatigue &gt;15%
+                      Exploratory measure · no validated threshold
                     </div>
                   </div>
                 </div>
@@ -1787,10 +1858,10 @@ export function NeuroDashboard() {
                   <div className={`rounded-xl border p-4 ${stateColor}`}>
                     <div className="flex items-center justify-between">
                       <span className="font-mono text-[10px] font-semibold uppercase tracking-wider opacity-85">
-                        Primary Cognitive State
+                        Experimental Model Output
                       </span>
                       <span className="font-mono text-xs font-bold tabular-nums">
-                        {(prediction.confidence * 100).toFixed(1)}% Conf.
+                        {(prediction.confidence * 100).toFixed(1)}% top score
                       </span>
                     </div>
                     <div className="mt-1 text-lg font-bold text-slate-100">
@@ -1798,7 +1869,7 @@ export function NeuroDashboard() {
                     </div>
                     <div className="mt-3 flex items-baseline gap-2 border-t border-current/15 pt-2">
                       <span className="font-mono text-[10px] uppercase tracking-wider opacity-80">
-                        Cognitive Strain Index
+                        Exploratory Strain Index
                       </span>
                       <span className="font-mono text-lg font-bold tabular-nums">
                         {prediction.cognitiveStrainIndex}
@@ -1811,7 +1882,7 @@ export function NeuroDashboard() {
                     <p className="mt-1 text-[9px] text-slate-400">
                       {mode === "demo"
                         ? "Synthetic demo output using reference feature centers; not a personal or physiological reading."
-                        : "100 × (stress + fatigue probabilities), based on your calibrated HR/RMSSD/blink baseline; experimental wellness estimate."}
+                        : "100 × (load-like + fatigue-like model scores), using your calibrated HR/RMSSD/blink baseline; exploratory, not a diagnosis."}
                     </p>
                   </div>
 
@@ -1820,17 +1891,17 @@ export function NeuroDashboard() {
                       [
                         {
                           key: "focused",
-                          label: "Focused / Optimal Flow",
+                          label: "Focused-like pattern",
                           color: "bg-emerald-400",
                         },
                         {
                           key: "stress",
-                          label: "High Cognitive Load / Stress",
+                          label: "Load-like pattern",
                           color: "bg-rose-400",
                         },
                         {
                           key: "fatigue",
-                          label: "Neural Fatigue / Vigilance Decay",
+                          label: "Fatigue-like pattern",
                           color: "bg-amber-400",
                         },
                       ] as const

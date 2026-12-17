@@ -49,19 +49,19 @@ export const STATE_METADATA: Record<
   { label: string; description: string }
 > = {
   focused: {
-    label: "Focused / Optimal Flow",
+    label: "Focused-like feature pattern",
     description:
-      "Balanced vagal tone (RMSSD), steady ocular fixation, and physiological blink cadence.",
+      "This short sample resembles the model's focused-like feature pattern; it does not establish a mental state.",
   },
   stress: {
-    label: "High Cognitive Load / Sympathetic Stress",
+    label: "Load-like feature pattern",
     description:
-      "Elevated heart rate with vagal withdrawal (suppressed RMSSD) and blink suppression.",
+      "This short sample resembles the model's load-like feature pattern; it is not a stress or health assessment.",
   },
   fatigue: {
-    label: "Neural Fatigue / Vigilance Decay",
+    label: "Fatigue-like feature pattern",
     description:
-      "Elevated PERCLOS eyelid droop, prolonged blink duration, and increased head/gaze drift.",
+      "This short sample resembles the model's fatigue-like feature pattern; it does not determine alertness or fatigue.",
   },
 };
 

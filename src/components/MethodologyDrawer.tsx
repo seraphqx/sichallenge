@@ -43,13 +43,14 @@ export function MethodologyDrawer({ open, onClose }: MethodologyDrawerProps) {
             <p className="mt-1.5 text-slate-300">
               Webcam frames, facial landmarks, POS signal processing, and
               TensorFlow.js inference run locally in browser memory. Video and
-              facial geometry are never stored or transmitted. By default, the
-              contextual coach uses local rules. Only when an AI provider is
-              configured and the user explicitly consents can BPM, RMSSD,
-              confidence, and the selected context tag be sent to that provider;
-              no video, face data, name, or skin-tone category is sent. This is
-              an educational/general wellness prototype, not a clinical-grade
-              or medical diagnostic device.
+              facial geometry are never stored or transmitted. The contextual
+              coach also uses local rules; no biometrics are sent to any AI
+              provider. Session summaries, calibration values, and research
+              rows are held in page memory only unless the user explicitly
+              downloads an export. Loading this application can still request
+              its same-origin JavaScript, WASM, and model assets. This is an
+              educational/general wellness prototype, not a medical diagnostic
+              device.
             </p>
           </section>
 
@@ -75,9 +76,11 @@ export function MethodologyDrawer({ open, onClose }: MethodologyDrawerProps) {
               P(t) = S₁ + (σ(S₁)/σ(S₂)) · S₂
             </div>
             <p className="text-slate-400">
-              The POS projection (Wang et al., <em>IEEE TBME</em> 2017) cancels
-              common-mode specular reflections and ambient flicker. A zero-phase
-              2nd-order Butterworth bandpass filter (0.75–3.0 Hz, 45–180 BPM)
+              The POS projection (Wang et al., <em>IEEE TBME</em> 2017) combines
+              normalized color traces to reduce some common-mode illumination
+              variation under its assumptions; it cannot fully remove motion,
+              auto-exposure, or specular artifacts. A zero-phase 2nd-order
+              Butterworth bandpass filter (0.75–3.0 Hz, 45–180 BPM)
               isolates the BVP waveform before a 1024-point Hann-windowed FFT
               extracts dominant BPM and Spectral Quality Index (SQI).
             </p>
@@ -87,8 +90,12 @@ export function MethodologyDrawer({ open, onClose }: MethodologyDrawerProps) {
               power floor to estimate SNR in dB. The displayed 0–100 score maps
               SNR from 3 to 30 dB and combines it with SQI:
               <code> 100 × (0.75 × clamp((SNR−3)/27) + 0.25 × SQI)</code>.
-              Readings are flagged below 60%; the score is a prototype quality
-              indicator, not a probability that BPM is correct.
+              This uncalibrated score can be a stricter blocker than the 3 dB
+              minimum (for example, 10.3 dB SNR and 50% SQI produce about 33%).
+              When core signal checks pass, the app may show a tentative raw
+              estimate and collect baseline samples below 60%; it flags them
+              and pauses model interpretation. The score is not a probability
+              that BPM is correct.
             </p>
             <p className="text-slate-400">
               An adaptive tracker runs locally in the signal-processing worker.
@@ -132,13 +139,15 @@ export function MethodologyDrawer({ open, onClose }: MethodologyDrawerProps) {
             <ul className="list-disc space-y-1 pl-5 text-slate-300">
               <li>
                 <strong>PERCLOS:</strong> Percentage of a rolling 30-second
-                window where eyelids are &gt;80% closed (industry drowsiness
-                benchmark &gt;15–20%).
+                window where eyelids are estimated to be &gt;80% closed. The
+                prototype does not treat an industry threshold as a validated
+                fatigue or drowsiness decision boundary.
               </li>
               <li>
-                <strong>Blink Rate &amp; Duration:</strong> Sympathetic cognitive
-                load suppresses spontaneous blinking (&lt;10/min), whereas neural
-                fatigue increases blink duration (&gt;250 ms) and micro-nodding.
+                <strong>Blink Rate &amp; Duration:</strong> Blink patterns can
+                vary with task, environment, and individual differences; this
+                prototype treats them as exploratory features rather than
+                specific indicators of stress or fatigue.
               </li>
               <li>
                 <strong>Gaze / Head Pose Variance:</strong> Rolling pitch/yaw and
@@ -156,9 +165,9 @@ export function MethodologyDrawer({ open, onClose }: MethodologyDrawerProps) {
               A sequential <code>tf.layers</code> MLP (<code>[6] → 12 ReLU → 3
               Softmax</code>) classifies{" "}
               <code>[BPM, RMSSD, SQI, BlinkRate, PERCLOS, GazeVariance]</code>{" "}
-              into <em>Focused / Optimal Flow</em>, <em>High Cognitive Load /
-              Sympathetic Stress</em>, or <em>Neural Fatigue / Vigilance Decay</em>
-              , with real-time perturbation feature-importance attributions.
+              into exploratory <em>focused</em>, <em>load</em>, or{" "}
+              <em>fatigue-like</em> states, with real-time perturbation
+              sensitivity estimates.
             </p>
             <p className="text-slate-400">
               The shipped network has hand-set illustrative weights; it was not
@@ -183,7 +192,8 @@ export function MethodologyDrawer({ open, onClose }: MethodologyDrawerProps) {
               treated as poor room lighting. Multi-ROI selection and POS
               normalization can reduce some artifacts; neither establishes
               equal accuracy across skin tones or camera conditions.
-              Benchmark rows remain in page memory until closed or exported.
+              Benchmark rows remain in page memory until the page closes;
+              explicit CSV downloads create a separate local copy.
             </p>
             <p className="text-slate-400">
               <strong>Evidence informing equity changes:</strong>{" "}
@@ -221,17 +231,38 @@ export function MethodologyDrawer({ open, onClose }: MethodologyDrawerProps) {
                 Bondarenko et al., npj Digital Medicine 2025
               </a>{" "}
               further documents demographic underrepresentation across public
-              rPPG datasets.
+              rPPG datasets.{" "}
+              <a
+                href="https://doi.org/10.1038/s41746-025-02192-y"
+                target="_blank"
+                rel="noreferrer"
+                className="text-sky-300 underline"
+              >
+                Acharya et al., npj Digital Medicine 2025
+              </a>{" "}
+              evaluated 45 participants under bright/dim conditions and across
+              54–141 BPM; results varied by method and rate, so those findings
+              do not establish this prototype&apos;s accuracy.{" "}
+              <a
+                href="https://doi.org/10.3758/s13428-024-02398-0"
+                target="_blank"
+                rel="noreferrer"
+                className="text-sky-300 underline"
+              >
+                Di Lernia et al., Behavior Research Methods 2024
+              </a>{" "}
+              studied uncontrolled webcam recordings and noted that available
+              demographic diversity did not support robust skin-tone subgroup
+              conclusions.
             </p>
             <p className="text-slate-400">
               <strong>AI/SI disclosure:</strong> MediaPipe FaceLandmarker
               performs browser-side face landmarking; TensorFlow.js runs the
               small classifier on-device; GitHub Copilot was used for planning
               and coding assistance, with project changes reviewed and tested.
-              The optional contextual coach uses a configured remote provider
-              only after explicit consent, and sends only the displayed
-              numerical BPM/RMSSD/confidence values and selected context tag.
-              No remote AI request includes camera frames or facial data.
+              The contextual coach is a deterministic, browser-side rule-based
+              explanation. No remote AI provider is configured, and no
+              physiological data is sent to a server.
             </p>
             <ul className="list-disc space-y-1 pl-5 text-sky-300">
               <li>
