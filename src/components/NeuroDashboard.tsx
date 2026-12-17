@@ -1297,8 +1297,8 @@ export function NeuroDashboard() {
                           <span className="mt-0.5 block text-[10px] text-slate-200">
                             {signalGate.signalUsable
                               ? signalGate.passed
-                                ? `Quality score ${signalGate.confidencePercent}%`
-                                : `Tentative ${signalGate.confidencePercent}% · model paused`
+                                ? `Quality score ${signalGate.signalQualityPercent}%`
+                                : `Tentative ${signalGate.signalQualityPercent}% · model paused`
                               : "Building a stable pulse trace"}
                           </span>
                         </li>
@@ -1522,7 +1522,7 @@ export function NeuroDashboard() {
         <ContextualVitalsCoach
           bpm={telemetry.bpm}
           rmssd={telemetry.rmssd}
-          confidencePercent={measuredSignalGate.confidencePercent}
+          signalQualityPercent={measuredSignalGate.signalQualityPercent}
           mode={mode}
           signalReady={liveMeasurementReady && measuredSignalGate.passed}
         />
@@ -1711,7 +1711,7 @@ export function NeuroDashboard() {
               sqi={telemetry.sqi}
               signalQuality={telemetry.signalQuality}
               ibiList={telemetry.ibiList}
-              confidencePercent={measuredSignalGate.confidencePercent}
+              signalQualityPercent={measuredSignalGate.signalQualityPercent}
               readingReady={mode === "demo" || liveMeasurementReady}
             />
             <SignalQualityHud
@@ -2009,8 +2009,12 @@ export function NeuroDashboard() {
                   </div>
                 </>
               ) : (
-                <div className="flex h-44 items-center justify-center rounded-xl border border-slate-800 bg-[#070b15] text-xs text-slate-400">
-                  Calibrating 6-feature biometric vector for TF.js inference...
+                <div className="flex h-44 items-center justify-center rounded-xl border border-slate-800 bg-[#070b15] px-4 text-center text-xs text-slate-400">
+                  {mode === "webcam" && signalGate.signalUsable && !signalGate.passed
+                    ? `Model interpretation paused: signal-quality score ${signalGate.signalQualityPercent}% (60% prototype gate). No current model output is shown.`
+                    : mode === "webcam" && !personalBaseline
+                      ? "Complete a reliable resting baseline before model interpretation can run."
+                      : "Waiting for a stable, quality-gated pulse window."}
                 </div>
               )}
             </div>

@@ -17,7 +17,7 @@ import type { InputMode } from "@/types/neuropulse";
 interface ContextualVitalsCoachProps {
   bpm: number;
   rmssd: number;
-  confidencePercent: number;
+  signalQualityPercent: number;
   mode: InputMode;
   signalReady: boolean;
 }
@@ -25,7 +25,7 @@ interface ContextualVitalsCoachProps {
 export function ContextualVitalsCoach({
   bpm,
   rmssd,
-  confidencePercent,
+  signalQualityPercent,
   mode,
   signalReady,
 }: ContextualVitalsCoachProps) {
@@ -45,7 +45,7 @@ export function ContextualVitalsCoach({
       createLocalVitalsFallback({
         bpm,
         rmssd,
-        confidencePercent,
+        signalQualityPercent,
         context,
       })
     );
@@ -108,7 +108,7 @@ export function ContextualVitalsCoach({
           RMSSD {signalReady ? `${rmssd.toFixed(1)} ms` : "--"}
         </span>
         <span className="rounded-md border border-slate-800 bg-[#0B0F17] px-2 py-1">
-          Confidence {mode === "webcam" ? `${confidencePercent}%` : "simulated"}
+          Signal quality {mode === "webcam" ? `${signalQualityPercent}%` : "simulated"}
         </span>
       </div>
 

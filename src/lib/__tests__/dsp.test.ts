@@ -9,6 +9,7 @@ import {
   analyzeSpectrum,
   assessSignalGate,
   bandpassButterworthZeroPhase,
+  computeCHROM,
   computePOS,
   estimateSnrDb,
   getLightingCondition,
@@ -59,6 +60,8 @@ describe("NeuroPulse DSP Pipeline", () => {
     );
     assert.equal(telemetry.signalQuality, "LOCKED");
     assert.ok(telemetry.ibiList.length >= 9, "Expected >= 9 IBIs in 10s window");
+    assert.ok(["POS", "CHROM", "GREEN"].includes(telemetry.selectedMethod ?? ""));
+    assert.ok((telemetry.methodAgreement ?? 0) >= 2 / 3);
   });
 
   it("extracts accurate RMSSD from a modulated 72 BPM signal with known IBI variation", () => {
@@ -128,6 +131,33 @@ describe("NeuroPulse DSP Pipeline", () => {
       `Expected 90 BPM after POS common-mode cancellation, got ${spec.bpm}`
     );
     assert.ok(spec.sqi > 0.7, `Expected SQI > 0.7, got ${spec.sqi}`);
+  });
+
+  it("extracts a consistent pulse candidate with CHROM", () => {
+    const fs = 30;
+    const r: number[] = [];
+    const g: number[] = [];
+    const b: number[] = [];
+
+    for (let i = 0; i < fs * 10; i++) {
+      const t = i / fs;
+      const cardiac = Math.sin(2 * Math.PI * 1.25 * t);
+      const illumination = 0.04 * Math.sin(2 * Math.PI * 0.4 * t);
+      r.push(170 * (1 + illumination + 0.002 * cardiac));
+      g.push(132 * (1 + illumination + 0.009 * cardiac));
+      b.push(105 * (1 + illumination + 0.004 * cardiac));
+    }
+
+    const chrom = bandpassButterworthZeroPhase(
+      computeCHROM(r, g, b, fs),
+      fs
+    );
+    const spectrum = analyzeSpectrum(chrom, fs);
+    assert.ok(
+      Math.abs(spectrum.bpm - 75) <= 2,
+      `Expected CHROM near 75 BPM, got ${spectrum.bpm}`
+    );
+    assert.ok(spectrum.sqi > 0.6);
   });
 
   it("differentiates synthetic Calm vs Exam Stress presets physiologically", () => {
@@ -246,6 +276,53 @@ describe("NeuroPulse DSP Pipeline", () => {
     assert.equal(roiMix.leftCheek, 0);
   });
 
+  it("prefers a pulse rate corroborated by ROIs over an isolated ROI artifact", () => {
+    const samples: RgbSample[] = [];
+    const fs = 30;
+
+    for (let i = 0; i < fs * 10; i++) {
+      const timestamp = 2000 + (i * 1000) / fs;
+      const t = i / fs;
+      const pulse = Math.sin(2 * Math.PI * 1.2 * t);
+      const falsePulse = Math.sin(2 * Math.PI * 0.85 * t);
+      const forehead = {
+        r: 150 * (1 + 0.002 * pulse),
+        g: 120 * (1 + 0.009 * pulse),
+        b: 96 * (1 + 0.004 * pulse),
+        weight: 0.9,
+      };
+      const rightCheek = {
+        r: 110 * (1 + 0.002 * pulse),
+        g: 88 * (1 + 0.009 * pulse),
+        b: 70 * (1 + 0.004 * pulse),
+        weight: 0.85,
+      };
+      const leftCheek = {
+        r: 130 * (1 + 0.002 * falsePulse),
+        g: 104 * (1 + 0.009 * falsePulse),
+        b: 83 * (1 + 0.004 * falsePulse),
+        weight: 0.9,
+      };
+      samples.push({
+        timestamp,
+        r: (forehead.r + rightCheek.r) / 2,
+        g: (forehead.g + rightCheek.g) / 2,
+        b: (forehead.b + rightCheek.b) / 2,
+        rois: { forehead, rightCheek, leftCheek },
+      });
+    }
+
+    const telemetry = processMultiRoiRppgWindow(samples);
+    assert.ok(
+      Math.abs(telemetry.bpm - 72) <= 3,
+      `Expected corroborated 72 BPM, got ${telemetry.bpm}`
+    );
+    assert.ok(
+      (telemetry.roiAgreement ?? 0) >= 2 / 3,
+      `Expected at least two ROIs to agree, got ${telemetry.roiAgreement}`
+    );
+  });
+
   it("holds an isolated spectral spike and adapts to a sustained, corroborated rate change", () => {
     const baseline = processRppgWindow(
       generateSyntheticWindow("calm", 10_000, 30)
@@ -321,7 +398,24 @@ describe("NeuroPulse DSP Pipeline", () => {
       assessSignalGate(telemetry, { ...ocular, ambientLuma: 30 }).passed,
       true
     );
-    assert.ok(assessSignalGate(telemetry, ocular).confidencePercent >= 60);
+    assert.ok(assessSignalGate(telemetry, ocular).signalQualityPercent >= 60);
+    const userReportedQuality = assessSignalGate(
+      {
+        ...telemetry,
+        sqi: 0.56,
+        spectrum: [0.8, 1.1, 1.4, 1.7, 2.0, 2.3, 2.6].map(
+          (freqHz, index) => ({
+            freqHz,
+            bpm: freqHz * 60,
+            power: index === 3 ? 10 ** 1.06 : 1,
+          })
+        ),
+      },
+      ocular
+    );
+    assert.equal(userReportedQuality.signalQualityPercent, 35);
+    assert.equal(userReportedQuality.signalUsable, true);
+    assert.equal(userReportedQuality.passed, false);
     const tentativeSignal = {
       ...telemetry,
       sqi: 0.5,
@@ -333,7 +427,7 @@ describe("NeuroPulse DSP Pipeline", () => {
     };
     const weakConfidence = assessSignalGate(tentativeSignal, ocular);
     assert.equal(weakConfidence.snrDb, 10.3);
-    assert.ok(weakConfidence.confidencePercent < 60);
+    assert.ok(weakConfidence.signalQualityPercent < 60);
     assert.equal(weakConfidence.passed, false);
     assert.equal(weakConfidence.signalUsable, true);
     assert.match(weakConfidence.reason, /interpretation paused/i);

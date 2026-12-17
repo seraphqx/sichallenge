@@ -41,7 +41,7 @@ export function SignalQualityHud({
       ? "Synthetic demo — not a camera reading"
       : stabilizing || !ocular.faceDetected || !gate.passed
         ? lowConfidence
-          ? `Signal is usable · ${gate.confidencePercent}% score; model interpretation paused`
+          ? `Signal is usable · ${gate.signalQualityPercent}% quality score; model interpretation paused`
           : gate.reason
         : lightingStatus;
 
@@ -56,8 +56,9 @@ export function SignalQualityHud({
             Signal quality &amp; equity HUD
           </h2>
           <p className="mt-1 text-[10px] text-slate-500">
-            SNR and the confidence score are uncalibrated quality indicators,
-            not probabilities. Raw estimates and calibration can continue when
+            SNR and this quality score are uncalibrated indicators, not
+            probabilities. Method/ROI agreement are separate cross-checks, not
+            accuracy estimates. Raw estimates and calibration can continue when
             core checks pass (≥3 dB SNR, LOCKED DSP, visible face, fresh frames,
             and no motion); scores below 60% are flagged and pause model
             interpretation. Frame-corner light is guidance, not a skin-tone
@@ -78,11 +79,35 @@ export function SignalQualityHud({
 
       <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
         <Metric
-          label="Signal confidence"
-          value={mode === "demo" ? "simulated" : `${gate.confidencePercent}%`}
+          label="Signal quality score"
+          value={mode === "demo" ? "simulated" : `${gate.signalQualityPercent}%`}
         />
         <Metric label="Spectral SNR" value={gate.snrDb === null ? "--" : `${gate.snrDb.toFixed(1)} dB`} />
         <Metric label="DSP quality / SQI" value={`${telemetry.signalQuality} · ${(telemetry.sqi * 100).toFixed(0)}%`} />
+        <Metric
+          label="Selected pulse method"
+          value={mode === "demo" ? "simulated" : telemetry.selectedMethod ?? "warming"}
+        />
+        <Metric
+          label="Method agreement"
+          value={
+            mode === "demo"
+              ? "simulated"
+              : telemetry.methodAgreement === undefined
+                ? "--"
+                : `${Math.round(telemetry.methodAgreement * 100)}%`
+          }
+        />
+        <Metric
+          label="ROI rate agreement"
+          value={
+            mode === "demo"
+              ? "simulated"
+              : telemetry.roiAgreement === undefined
+                ? "warming"
+                : `${Math.round(telemetry.roiAgreement * 100)}%`
+          }
+        />
         <Metric label="Room-light proxy (corners)" value={mode === "demo" ? "simulated" : `${ocular.ambientLuma}/255 · ${gate.lightingCondition}`} />
         <Metric label="Face ROI luma" value={mode === "demo" ? "simulated" : `${ocular.roiLuma ?? "--"}/255`} />
         <Metric label="Chroma-mask coverage (diagnostic)" value={mode === "demo" ? "simulated" : `${(ocular.chromaMaskCoverage * 100).toFixed(0)}% · not used to filter`} />
@@ -92,18 +117,18 @@ export function SignalQualityHud({
         <div
           className="mt-2 h-1.5 overflow-hidden rounded-full bg-slate-800"
           role="meter"
-          aria-label="Signal confidence"
+          aria-label="Signal quality score"
           aria-valuemin={0}
           aria-valuemax={100}
-          aria-valuenow={gate.confidencePercent}
+          aria-valuenow={gate.signalQualityPercent}
         >
           <div
             className={`h-full rounded-full transition-[width] duration-300 ${
-              gate.confidencePercent >= 60
+              gate.signalQualityPercent >= 60
                 ? "bg-emerald-400"
                 : "bg-amber-400"
             }`}
-            style={{ width: `${gate.confidencePercent}%` }}
+            style={{ width: `${gate.signalQualityPercent}%` }}
           />
         </div>
       )}

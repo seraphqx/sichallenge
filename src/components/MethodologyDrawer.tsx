@@ -85,7 +85,20 @@ export function MethodologyDrawer({ open, onClose }: MethodologyDrawerProps) {
               extracts dominant BPM and Spectral Quality Index (SQI).
             </p>
             <p className="text-slate-400">
-              <strong>Signal confidence:</strong> Within the 0.75–3.0 Hz band,
+              Each rolling window now compares POS with the CHROM projection
+              (de Haan &amp; Jeanne, <em>IEEE TBME</em> 2013) and a normalized
+              green-channel baseline. It selects a candidate with spectral
+              support from the other methods when available; facial ROI signals
+              are grouped by pulse-rate agreement and only same-method,
+              rate-agreeing traces are fused. The 6 BPM agreement tolerance is
+              a prototype heuristic near one 10-second Fourier bin, not a
+              validated cutoff. Method/ROI agreement is shown separately and
+              does not artificially raise the signal-quality score. Different
+              algorithms can still share camera artifacts and none guarantees
+              accuracy for an individual.
+            </p>
+            <p className="text-slate-400">
+              <strong>Signal-quality score:</strong> Within the 0.75–3.0 Hz band,
               the dominant spectral peak is compared with the median non-neighbor
               power floor to estimate SNR in dB. The displayed 0–100 score maps
               SNR from 3 to 30 dB and combines it with SQI:
@@ -243,6 +256,17 @@ export function MethodologyDrawer({ open, onClose }: MethodologyDrawerProps) {
               evaluated 45 participants under bright/dim conditions and across
               54–141 BPM; results varied by method and rate, so those findings
               do not establish this prototype&apos;s accuracy.{" "}
+              <a
+                href="https://doi.org/10.1109/TBME.2013.2266196"
+                target="_blank"
+                rel="noreferrer"
+                className="text-sky-300 underline"
+              >
+                de Haan &amp; Jeanne, IEEE TBME 2013
+              </a>{" "}
+              introduced the CHROM rPPG method; its published performance does
+              not validate this implementation or its adaptive selection.
+              {" "}
               <a
                 href="https://doi.org/10.3758/s13428-024-02398-0"
                 target="_blank"

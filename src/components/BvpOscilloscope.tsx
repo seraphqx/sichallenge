@@ -15,7 +15,7 @@ interface BvpOscilloscopeProps {
   sqi: number;
   signalQuality: SignalQualityLevel;
   ibiList: number[];
-  confidencePercent: number;
+  signalQualityPercent: number;
   readingReady: boolean;
 }
 
@@ -27,7 +27,7 @@ export function BvpOscilloscope({
   sqi,
   signalQuality,
   ibiList,
-  confidencePercent,
+  signalQualityPercent,
   readingReady,
 }: BvpOscilloscopeProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -235,12 +235,12 @@ export function BvpOscilloscope({
             Confidence:{" "}
             <strong
               className={
-                confidencePercent >= 60
+                signalQualityPercent >= 60
                   ? "text-emerald-400"
                   : "text-amber-400"
               }
             >
-              {confidencePercent}%
+              {signalQualityPercent}%
             </strong>
           </span>
           <span>

@@ -15,7 +15,7 @@ export type VitalsContext = (typeof VITALS_CONTEXTS)[number];
 export interface VitalsCoachInput {
   bpm: number;
   rmssd: number;
-  confidencePercent: number;
+  signalQualityPercent: number;
   context: VitalsContext;
 }
 
@@ -36,9 +36,9 @@ export function createLocalVitalsFallback(
   input: VitalsCoachInput
 ): VitalsCoachResponse {
   const confidenceNote =
-    input.confidencePercent < 60
-      ? "Signal confidence is below the 60% reading threshold, so treat these values as especially uncertain. "
-      : `Signal confidence is ${input.confidencePercent}%; webcam pulse estimates can still vary with motion, lighting, and camera conditions. `;
+    input.signalQualityPercent < 60
+      ? "The uncalibrated signal-quality score is below the 60% interpretation threshold, so treat these values as especially uncertain. "
+      : `The uncalibrated signal-quality score is ${input.signalQualityPercent}%; webcam pulse estimates can still vary with motion, lighting, and camera conditions. `;
   const rmssdMeaning =
     input.rmssd < 25
       ? "The measured RMSSD is relatively low in this sample"

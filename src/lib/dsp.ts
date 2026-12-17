@@ -184,6 +184,106 @@ export function computePOS(
   return out;
 }
 
+/**
+ * Computes the CHROM projection (de Haan & Jeanne, IEEE TBME 2013) in the same
+ * overlapping normalized-color windows as POS, returning a local pulse candidate.
+ */
+export function computeCHROM(
+  r: readonly number[],
+  g: readonly number[],
+  b: readonly number[],
+  fs = TARGET_SAMPLE_RATE_HZ,
+  windowSec = POS_WINDOW_SEC
+): number[] {
+  const n = Math.min(r.length, g.length, b.length);
+  const winLen = Math.max(8, Math.round(fs * windowSec));
+  if (n === 0) return [];
+  if (n < winLen) return new Array<number>(n).fill(0);
+
+  const accumulated = new Float64Array(n);
+  const overlapCounts = new Float64Array(n);
+  const x = new Float64Array(winLen);
+  const y = new Float64Array(winLen);
+
+  for (let start = 0; start <= n - winLen; start++) {
+    let sumR = 0;
+    let sumG = 0;
+    let sumB = 0;
+    for (let i = 0; i < winLen; i++) {
+      sumR += r[start + i];
+      sumG += g[start + i];
+      sumB += b[start + i];
+    }
+
+    const meanR = sumR / winLen;
+    const meanG = sumG / winLen;
+    const meanB = sumB / winLen;
+    if (meanR <= 1e-6 || meanG <= 1e-6 || meanB <= 1e-6) continue;
+
+    let meanX = 0;
+    let meanY = 0;
+    for (let i = 0; i < winLen; i++) {
+      const rn = r[start + i] / meanR - 1;
+      const gn = g[start + i] / meanG - 1;
+      const bn = b[start + i] / meanB - 1;
+      x[i] = 3 * rn - 2 * gn;
+      y[i] = 1.5 * rn + gn - 1.5 * bn;
+      meanX += x[i];
+      meanY += y[i];
+    }
+    meanX /= winLen;
+    meanY /= winLen;
+
+    let varianceX = 0;
+    let varianceY = 0;
+    for (let i = 0; i < winLen; i++) {
+      varianceX += (x[i] - meanX) ** 2;
+      varianceY += (y[i] - meanY) ** 2;
+    }
+    const stdX = Math.sqrt(varianceX / winLen);
+    const stdY = Math.sqrt(varianceY / winLen);
+    const alpha = stdY > 1e-9 ? stdX / stdY : 0;
+    let projectionMean = 0;
+    for (let i = 0; i < winLen; i++) {
+      projectionMean += x[i] - alpha * y[i];
+    }
+    projectionMean /= winLen;
+
+    for (let i = 0; i < winLen; i++) {
+      const sampleIndex = start + i;
+      accumulated[sampleIndex] += x[i] - alpha * y[i] - projectionMean;
+      overlapCounts[sampleIndex]++;
+    }
+  }
+
+  let mean = 0;
+  for (let i = 0; i < n; i++) {
+    if (overlapCounts[i] > 0) accumulated[i] /= overlapCounts[i];
+    mean += accumulated[i];
+  }
+  mean /= n;
+
+  let variance = 0;
+  for (let i = 0; i < n; i++) {
+    variance += (accumulated[i] - mean) ** 2;
+  }
+  const std = Math.sqrt(variance / n);
+  return std > 1e-9
+    ? Array.from(accumulated, (value) => (value - mean) / std)
+    : new Array<number>(n).fill(0);
+}
+
+/**
+ * Provides a normalized green-channel candidate for adaptive comparison with
+ * chrominance methods; downstream filtering remains the same as other candidates.
+ */
+export function computeGreenChannel(g: readonly number[]): number[] {
+  if (g.length === 0) return [];
+  const mean = g.reduce((sum, value) => sum + value, 0) / g.length;
+  if (mean <= 1e-6) return new Array<number>(g.length).fill(0);
+  return g.map((value) => value / mean - 1);
+}
+
 interface BiquadCoeffs {
   b0: number;
   b1: number;
@@ -468,6 +568,80 @@ export function analyzeSpectrum(
     peakFreqHz,
     sqi,
     spectrum,
+  };
+}
+
+export type RppgMethod = "POS" | "CHROM" | "GREEN";
+
+interface RppgMethodCandidate {
+  method: RppgMethod;
+  bvp: number[];
+  spectral: SpectralAnalysisResult;
+  snrDb: number;
+  qualityScore: number;
+}
+
+const METHOD_AGREEMENT_TOLERANCE_BPM = 6;
+
+function analyzeColorMethods(
+  r: readonly number[],
+  g: readonly number[],
+  b: readonly number[],
+  fs: number
+): RppgMethodCandidate[] {
+  const signals: Array<{ method: RppgMethod; signal: number[] }> = [
+    { method: "POS", signal: computePOS(r, g, b, fs) },
+    { method: "CHROM", signal: computeCHROM(r, g, b, fs) },
+    { method: "GREEN", signal: computeGreenChannel(g) },
+  ];
+
+  return signals.map(({ method, signal }) => {
+    const bvp = bandpassButterworthZeroPhase(signal, fs);
+    const spectral = analyzeSpectrum(bvp, fs);
+    const snrDb = estimateSnrDb(spectral.spectrum) ?? -30;
+    const snrWeight = clamp((snrDb + 5) / 25, 0.05, 1);
+    return {
+      method,
+      bvp,
+      spectral,
+      snrDb,
+      qualityScore: spectral.sqi * snrWeight,
+    };
+  });
+}
+
+function selectColorMethod(
+  candidates: readonly RppgMethodCandidate[]
+): { candidate: RppgMethodCandidate; agreement: number } {
+  const groups = candidates.map((anchor) => {
+    const matching =
+      anchor.spectral.bpm > 0
+        ? candidates.filter(
+            (candidate) =>
+              candidate.spectral.bpm > 0 &&
+              Math.abs(candidate.spectral.bpm - anchor.spectral.bpm) <=
+                METHOD_AGREEMENT_TOLERANCE_BPM
+          )
+        : [anchor];
+    return {
+      matching,
+      support: matching.reduce(
+        (sum, candidate) => sum + candidate.qualityScore,
+        0
+      ),
+    };
+  });
+
+  const bestGroup = groups.reduce((best, group) =>
+    group.support > best.support ? group : best
+  );
+  const candidate = [...bestGroup.matching].sort(
+    (a, b) => b.qualityScore - a.qualityScore
+  )[0];
+
+  return {
+    candidate: candidate ?? candidates[0],
+    agreement: bestGroup.matching.length / Math.max(1, candidates.length),
   };
 }
 
@@ -816,9 +990,11 @@ export function processRppgWindow(
     };
   }
 
-  const posSignal = computePOS(uniform.r, uniform.g, uniform.b, targetFs);
-  const bvpWaveform = bandpassButterworthZeroPhase(posSignal, targetFs);
-  const spectral = analyzeSpectrum(bvpWaveform, targetFs);
+  const { candidate, agreement } = selectColorMethod(
+    analyzeColorMethods(uniform.r, uniform.g, uniform.b, targetFs)
+  );
+  const bvpWaveform = candidate.bvp;
+  const spectral = candidate.spectral;
   const peakHrv = extractPeaksAndHrv(
     bvpWaveform,
     uniform.timestamps,
@@ -855,12 +1031,16 @@ export function processRppgWindow(
     spectrum: spectral.spectrum,
     bufferFillRatio: Number(bufferFillRatio.toFixed(2)),
     sampleRateHz: targetFs,
+    selectedMethod: candidate.method,
+    methodAgreement: Number(agreement.toFixed(2)),
   };
 }
 
 interface RoiCandidate {
   key: "forehead" | "leftCheek" | "rightCheek" | "aggregate";
+  method: RppgMethod;
   bvp: number[];
+  bpm: number;
   sqi: number;
   snrDb: number;
   score: number;
@@ -946,7 +1126,9 @@ export function processMultiRoiRppgWindow(
 
     candidates.push({
       key,
+      method: "POS",
       bvp,
+      bpm: spec.bpm,
       sqi: spec.sqi,
       snrDb,
       score: spec.sqi * snrWeight * (0.25 + 0.75 * meanWeight),
@@ -957,28 +1139,51 @@ export function processMultiRoiRppgWindow(
     return baseTelemetry;
   }
 
-  // Include the combined baseline stream as a candidate as well
+  // Include the best aggregate color method as another candidate.
+  const aggregateSnrDb = estimateSnrDb(baseTelemetry.spectrum) ?? -30;
+  const aggregateSnrWeight = clamp((aggregateSnrDb + 5) / 25, 0.05, 1);
   candidates.push({
     key: "aggregate",
+    method: baseTelemetry.selectedMethod ?? "POS",
     bvp: baseTelemetry.bvpWaveform,
+    bpm: baseTelemetry.bpm,
     sqi: baseTelemetry.sqi,
-    snrDb: estimateSnrDb(baseTelemetry.spectrum) ?? -30,
-    score: baseTelemetry.sqi * 0.85,
+    snrDb: aggregateSnrDb,
+    score: baseTelemetry.sqi * aggregateSnrWeight * 0.85,
   });
 
-  candidates.sort((a, b) => b.score - a.score);
-  const ref = candidates[0];
+  const candidateGroups = candidates.map((anchor) => {
+    const matching = candidates.filter(
+      (candidate) =>
+        Math.abs(candidate.bpm - anchor.bpm) <=
+        METHOD_AGREEMENT_TOLERANCE_BPM
+    );
+    return {
+      matching,
+      support: matching.reduce((sum, candidate) => sum + candidate.score, 0),
+    };
+  });
+  const bestGroup = candidateGroups.reduce((best, group) =>
+    group.support > best.support ? group : best
+  );
+  const ref = [...bestGroup.matching].sort((a, b) => b.score - a.score)[0];
+  if (!ref) return baseTelemetry;
+
   const minAcceptedSqi = Math.max(0.28, ref.sqi * 0.62);
-  const active = candidates.filter(
+  const active = bestGroup.matching.filter(
     (candidate) =>
       candidate.sqi >= minAcceptedSqi &&
       candidate.snrDb >= ref.snrDb - 12
   );
-  const selected = active.length > 0 ? active : [ref];
+  const sameMethod = active.filter(
+    (candidate) => candidate.method === ref.method
+  );
+  const selected = sameMethod.length > 0 ? sameMethod : [ref];
 
-  // Fuse selected BVP waveforms with dot-product polarity alignment
+  // Fuse only rate-agreeing waveforms produced by the same extraction method.
   const fused = new Array<number>(targetLen).fill(0);
   let totalW = 0;
+  let totalRoiW = 0;
   const roiWeights = {
     forehead: 0,
     leftCheek: 0,
@@ -995,6 +1200,7 @@ export function processMultiRoiRppgWindow(
     totalW += w;
     if (cand.key !== "aggregate") {
       roiWeights[cand.key] += w;
+      totalRoiW += w;
     }
     for (let i = 0; i < targetLen; i++) {
       fused[i] += sign * w * cand.bvp[i];
@@ -1005,9 +1211,11 @@ export function processMultiRoiRppgWindow(
     for (let i = 0; i < targetLen; i++) {
       fused[i] /= totalW;
     }
-    roiWeights.forehead /= totalW;
-    roiWeights.leftCheek /= totalW;
-    roiWeights.rightCheek /= totalW;
+  }
+  if (totalRoiW > 0) {
+    roiWeights.forehead /= totalRoiW;
+    roiWeights.leftCheek /= totalRoiW;
+    roiWeights.rightCheek /= totalRoiW;
   }
 
   const fusedSpec = analyzeSpectrum(fused, targetFs);
@@ -1032,6 +1240,15 @@ export function processMultiRoiRppgWindow(
     baseTelemetry.bufferFillRatio,
     fusedHrv.ibiList.length
   );
+  const distinctMethods = new Set(
+    bestGroup.matching.map((candidate) => candidate.method)
+  ).size;
+  const aggregateAgrees = bestGroup.matching.some(
+    (candidate) => candidate.key === "aggregate"
+  );
+  const methodAgreement = aggregateAgrees
+    ? Math.max(baseTelemetry.methodAgreement ?? 0, distinctMethods / 3)
+    : distinctMethods / 3;
 
   return {
     bpm: Number(finalBpm.toFixed(1)),
@@ -1046,6 +1263,17 @@ export function processMultiRoiRppgWindow(
     spectrum: fusedSpec.spectrum,
     bufferFillRatio: baseTelemetry.bufferFillRatio,
     sampleRateHz: targetFs,
+    selectedMethod: ref.method,
+    methodAgreement: Number(methodAgreement.toFixed(2)),
+    roiAgreement: Number(
+      (
+        new Set(
+          bestGroup.matching
+            .filter((candidate) => candidate.key !== "aggregate")
+            .map((candidate) => candidate.key)
+        ).size / roiKeys.length
+      ).toFixed(2)
+    ),
     roiContributionWeights: {
       forehead: Number(roiWeights.forehead.toFixed(3)),
       leftCheek: Number(roiWeights.leftCheek.toFixed(3)),
@@ -1106,7 +1334,7 @@ export interface SignalGateResult {
   passed: boolean;
   reason: string;
   snrDb: number | null;
-  confidencePercent: number;
+  signalQualityPercent: number;
   lightingCondition: "dim" | "typical" | "bright";
 }
 
@@ -1128,7 +1356,7 @@ export function assessSignalGate(
   const lightingCondition = getLightingCondition(ocular.ambientLuma);
   const snrConfidence =
     snrDb === null ? 0 : clamp((snrDb - MIN_GATE_SNR_DB) / 27, 0, 1);
-  const confidencePercent = Math.round(
+  const signalQualityPercent = Math.round(
     clamp(0.75 * snrConfidence + 0.25 * clamp(telemetry.sqi, 0, 1), 0, 1) *
       100
   );
@@ -1165,8 +1393,8 @@ export function assessSignalGate(
   } else if (snrDb < MIN_GATE_SNR_DB) {
     reason = `Spectral SNR below ${MIN_GATE_SNR_DB} dB`;
     signalUsable = false;
-  } else if (confidencePercent < 60) {
-    reason = "Signal checks pass; low confidence score — interpretation paused";
+  } else if (signalQualityPercent < 60) {
+    reason = "Signal checks pass; low signal-quality score — interpretation paused";
   } else if (lightingCondition === "dim") {
     reason = "Signal quality passed; frame-corner light is dim";
   } else if (lightingCondition === "bright") {
@@ -1175,10 +1403,10 @@ export function assessSignalGate(
 
   return {
     signalUsable,
-    passed: signalUsable && confidencePercent >= 60,
+    passed: signalUsable && signalQualityPercent >= 60,
     reason,
     snrDb,
-    confidencePercent,
+    signalQualityPercent,
     lightingCondition,
   };
 }

@@ -126,7 +126,7 @@ export function getCalibrationGuidance(
 
   if (gate.signalUsable && !gate.passed) {
     return {
-      message: `Signal checks pass (SNR ${gate.snrDb?.toFixed(1) ?? "--"} dB), but the prototype confidence score is ${gate.confidencePercent}%. Calibration can continue; model interpretation remains paused until the score reaches 60%.`,
+      message: `Signal checks pass (SNR ${gate.snrDb?.toFixed(1) ?? "--"} dB), but the uncalibrated signal-quality score is ${gate.signalQualityPercent}%. Calibration can continue; model interpretation remains paused until the score reaches 60%.`,
       enableScreenFillLight: false,
       canCollectSample: true,
     };

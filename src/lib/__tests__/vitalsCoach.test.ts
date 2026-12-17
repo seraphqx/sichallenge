@@ -10,16 +10,16 @@ import {
 } from "../vitalsCoach.ts";
 
 describe("local contextual vitals coach", () => {
-  it("uses context and warns when confidence is below the reading threshold", () => {
+  it("uses context and warns when signal quality is below the interpretation threshold", () => {
     const result = createLocalVitalsFallback({
       bpm: 104,
       rmssd: 18,
-      confidencePercent: 42,
+      signalQualityPercent: 42,
       context: "Studying / Stressed",
     });
 
     assert.equal(result.source, "local-fallback");
-    assert.match(result.explanation, /below the 60% reading threshold/);
+    assert.match(result.explanation, /below the 60% interpretation threshold/);
     assert.match(result.explanation, /during study or perceived stress/);
     assert.match(result.recoveryTip, /one minute/i);
   });

@@ -12,7 +12,7 @@ const passedGate: SignalGateResult = {
   passed: true,
   reason: "Signal and lighting gates passed",
   snrDb: 20,
-  confidencePercent: 80,
+  signalQualityPercent: 80,
   lightingCondition: "typical",
 };
 
@@ -82,7 +82,7 @@ describe("personal calibration guidance", () => {
       ...passedGate,
       signalUsable: false,
       passed: false,
-      reason: "Signal confidence below 60%",
+      reason: "Signal quality score below 60%",
     };
     const dimFace = getCalibrationGuidance(
       dimFaceGate,
@@ -133,9 +133,9 @@ describe("personal calibration guidance", () => {
       {
         ...passedGate,
         passed: false,
-        confidencePercent: 33,
+        signalQualityPercent: 33,
         snrDb: 10.3,
-        reason: "Signal checks pass; low confidence score — interpretation paused",
+        reason: "Signal checks pass; low signal-quality score — interpretation paused",
       },
       baseOcular,
       24,
@@ -143,7 +143,7 @@ describe("personal calibration guidance", () => {
     );
     assert.equal(tentative.canCollectSample, true);
     assert.match(tentative.message, /SNR 10\.3 dB/);
-    assert.match(tentative.message, /confidence score is 33%/);
+    assert.match(tentative.message, /signal-quality score is 33%/);
 
     const stalled = getCalibrationGuidance(
       passedGate,

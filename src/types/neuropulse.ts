@@ -50,6 +50,9 @@ export interface DspTelemetry {
   bufferFillRatio: number; // 0-1
   sampleRateHz: number;
   stabilizing?: boolean;
+  selectedMethod?: "POS" | "CHROM" | "GREEN";
+  methodAgreement?: number; // fraction of extraction methods within 6 BPM
+  roiAgreement?: number; // fraction of facial ROIs within 6 BPM
   roiContributionWeights?: {
     forehead: number;
     leftCheek: number;
