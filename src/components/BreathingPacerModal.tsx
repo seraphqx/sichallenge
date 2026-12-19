@@ -12,6 +12,7 @@ import type { BreathingResetRecord } from "@/types/neuropulse";
 interface BreathingPacerModalProps {
   open: boolean;
   onClose: () => void;
+  initialResetMode?: "sigh" | "eyes";
   currentRmssd: number;
   signalGatePassed: boolean;
   signalGateReason: string;
@@ -30,13 +31,14 @@ const SIGH_CYCLE_SEC = 7;
 export function BreathingPacerModal({
   open,
   onClose,
+  initialResetMode = "sigh",
   currentRmssd,
   signalGatePassed,
   signalGateReason,
   onActiveChange,
   onComplete,
 }: BreathingPacerModalProps) {
-  const [resetMode, setResetMode] = useState<"sigh" | "eyes">("sigh");
+  const [resetMode, setResetMode] = useState<"sigh" | "eyes">(initialResetMode);
   const [running, setRunning] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [baselineRmssd, setBaselineRmssd] = useState<number | null>(null);

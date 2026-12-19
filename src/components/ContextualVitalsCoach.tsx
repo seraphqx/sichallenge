@@ -12,7 +12,7 @@ import {
   type VitalsContext,
   type VitalsCoachResponse,
 } from "@/lib/vitalsCoach";
-import type { InputMode } from "@/types/neuropulse";
+import type { InputMode, PersonalBaseline } from "@/types/neuropulse";
 
 interface ContextualVitalsCoachProps {
   bpm: number;
@@ -20,6 +20,7 @@ interface ContextualVitalsCoachProps {
   signalQualityPercent: number;
   mode: InputMode;
   signalReady: boolean;
+  personalBaseline: PersonalBaseline | null;
 }
 
 export function ContextualVitalsCoach({
@@ -28,6 +29,7 @@ export function ContextualVitalsCoach({
   signalQualityPercent,
   mode,
   signalReady,
+  personalBaseline,
 }: ContextualVitalsCoachProps) {
   const [context, setContext] = useState<VitalsContext>("Resting");
   const [result, setResult] = useState<VitalsCoachResponse | null>(null);
@@ -47,6 +49,7 @@ export function ContextualVitalsCoach({
         rmssd,
         signalQualityPercent,
         context,
+        personalBaseline: personalBaseline ?? undefined,
       })
     );
   };
@@ -65,11 +68,11 @@ export function ContextualVitalsCoach({
             id="contextual-coach-heading"
             className="text-sm font-semibold text-slate-100"
           >
-            Contextual wellness coach
+            Local study coach
           </h2>
           <p className="mt-1 text-[10px] leading-relaxed text-slate-400">
-            Get a plain-language explanation and a gentle 60-second reset idea.
-            This is not medical advice.
+            Context-aware wellness notes and gentle reset ideas, generated on
+            this device. This is not medical advice.
           </p>
         </div>
       </div>

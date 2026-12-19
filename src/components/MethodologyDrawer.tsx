@@ -4,25 +4,48 @@
  */
 "use client";
 
-import React from "react";
+import React, { useEffect } from "react";
 import { X, BookOpen, Cpu, Eye, HeartPulse, ShieldCheck } from "lucide-react";
 
 interface MethodologyDrawerProps {
   open: boolean;
   onClose: () => void;
+  children?: React.ReactNode;
 }
 
-export function MethodologyDrawer({ open, onClose }: MethodologyDrawerProps) {
+export function MethodologyDrawer({
+  open,
+  onClose,
+  children,
+}: MethodologyDrawerProps) {
+  useEffect(() => {
+    if (!open) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [open, onClose]);
+
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-black/70 backdrop-blur-sm">
-      <div className="relative h-full w-full max-w-xl overflow-y-auto border-l border-slate-800 bg-[#0b1120] p-6 shadow-2xl">
+    <div
+      className="np-modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6"
+      onClick={onClose}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="science-modal-title"
+        className="np-modal relative w-full max-w-6xl rounded-2xl p-5 sm:p-8"
+        onClick={(event) => event.stopPropagation()}
+      >
         <div className="flex items-center justify-between border-b border-slate-800 pb-4">
           <div className="flex items-center gap-2.5">
             <BookOpen className="h-5 w-5 text-sky-400" />
-            <h2 className="text-base font-semibold text-slate-100">
-              NeuroPulse Scientific Methodology & Architecture
+            <h2 id="science-modal-title" className="text-xl font-semibold text-slate-100">
+              Science, on-device AI &amp; privacy
             </h2>
           </div>
           <button
@@ -34,7 +57,7 @@ export function MethodologyDrawer({ open, onClose }: MethodologyDrawerProps) {
           </button>
         </div>
 
-        <div className="mt-5 space-y-5 text-xs leading-relaxed text-slate-300">
+        <div className="mt-5 space-y-5 text-sm leading-relaxed text-slate-300">
           <section className="rounded-xl border border-emerald-500/25 bg-emerald-500/5 p-4">
             <div className="flex items-center gap-2 font-semibold text-emerald-300">
               <ShieldCheck className="h-4 w-4" />
@@ -45,14 +68,18 @@ export function MethodologyDrawer({ open, onClose }: MethodologyDrawerProps) {
               TensorFlow.js inference run locally in browser memory. Video and
               facial geometry are never stored or transmitted. The contextual
               coach also uses local rules; no biometrics are sent to any AI
-              provider. Session summaries, calibration values, and research
-              rows are held in page memory only unless the user explicitly
-              downloads an export. Loading this application can still request
+              provider.               Session summaries, calibration values, and research rows stay in
+              page memory only; use &ldquo;Clear session data&rdquo; to stop the
+              camera and clear those active readings and histories. The app
+              does not write health information to browser storage. Downloaded
+              reports are files you manage separately. Loading this application can still request
               its same-origin JavaScript, WASM, and model assets. This is an
               educational/general wellness prototype, not a medical diagnostic
               device.
             </p>
           </section>
+
+          {children && <div className="space-y-5">{children}</div>}
 
           <section className="space-y-2">
             <div className="flex items-center gap-2 font-semibold text-sky-300">
@@ -61,8 +88,8 @@ export function MethodologyDrawer({ open, onClose }: MethodologyDrawerProps) {
             </div>
             <p>
               Subtle arterial blood volume pulses alter hemoglobin light absorption
-              in facial capillaries—strongest in the green spectrum (~540 nm),
-              weaker in blue and red. Using MediaPipe&apos;s 478-landmark mesh, we
+              in facial capillaries—often strongest in the green channel under
+              the conditions studied by Verkruysse et al. [1]. Using MediaPipe&apos;s 478-landmark mesh, we
               define geometric masks over the upper forehead and left/right
               malar cheeks. All pixels within those facial masks contribute to
               RGB pulse averages; fixed YCbCr thresholds are retained only as a
@@ -76,7 +103,7 @@ export function MethodologyDrawer({ open, onClose }: MethodologyDrawerProps) {
               P(t) = S₁ + (σ(S₁)/σ(S₂)) · S₂
             </div>
             <p className="text-slate-400">
-              The POS projection (Wang et al., <em>IEEE TBME</em> 2017) combines
+              The POS projection (Wang et al., <em>IEEE TBME</em> 2017 [2]) combines
               normalized color traces to reduce some common-mode illumination
               variation under its assumptions; it cannot fully remove motion,
               auto-exposure, or specular artifacts. A zero-phase 2nd-order
@@ -86,7 +113,7 @@ export function MethodologyDrawer({ open, onClose }: MethodologyDrawerProps) {
             </p>
             <p className="text-slate-400">
               Each rolling window now compares POS with the CHROM projection
-              (de Haan &amp; Jeanne, <em>IEEE TBME</em> 2013) and a normalized
+              (de Haan &amp; Jeanne, <em>IEEE TBME</em> 2013 [3]) and a normalized
               green-channel baseline. It selects a candidate with spectral
               support from the other methods when available; facial ROI signals
               are grouped by pulse-rate agreement and only same-method,
@@ -108,7 +135,9 @@ export function MethodologyDrawer({ open, onClose }: MethodologyDrawerProps) {
               When core signal checks pass, the app may show a tentative raw
               estimate and collect baseline samples below 60%; it flags them
               and pauses model interpretation. The score is not a probability
-              that BPM is correct.
+              that BPM is correct. The 0.75–3.0 Hz band, filter order, SNR-to-
+              score mapping, and 60% interpretation gate are implementation
+              heuristics, not cutoffs validated by the cited studies.
             </p>
             <p className="text-slate-400">
               An adaptive tracker runs locally in the signal-processing worker.
@@ -123,20 +152,21 @@ export function MethodologyDrawer({ open, onClose }: MethodologyDrawerProps) {
           <section className="space-y-2">
             <div className="flex items-center gap-2 font-semibold text-emerald-300">
               <HeartPulse className="h-4 w-4" />
-              2. Polyvagal HRV (RMSSD) & 0.1 Hz Resonance Breathing
+              2. Beat-to-Beat Variability (RMSSD) & Recovery Exercise
             </div>
             <p>
               Adaptive systolic peak detection with parabolic sub-sample timing
               refinement extracts beat-to-beat Inter-Beat Intervals (IBIs) and
               rejects isolated intervals more than 25% from their rolling local
               median. Root Mean Square of
-              Successive Differences (<strong>RMSSD</strong>) isolates rapid
-              parasympathetic-related variability and is used here only as a
-              rough, non-diagnostic wellness proxy. The breathing exercise
+              Successive Differences (<strong>RMSSD</strong>) isolates               rapid beat-to-beat variability; standard measurement guidance
+              describes RMSSD but does not make it a standalone measure of
+              stress or a diagnosis [4]. The breathing exercise
               compares a 10-second pre-break median with a post-break median
               only while the signal gate passes. Its 0–100 score is a descriptive
               within-session change, not proof that stress was reduced or that
-              vagal recovery occurred.
+              vagal recovery               occurred. The 30-second personal baseline is a product choice,
+              not a validated short-term clinical HRV protocol.
             </p>
           </section>
 
@@ -152,7 +182,10 @@ export function MethodologyDrawer({ open, onClose }: MethodologyDrawerProps) {
             <ul className="list-disc space-y-1 pl-5 text-slate-300">
               <li>
                 <strong>PERCLOS:</strong> Percentage of a rolling 30-second
-                window where eyelids are estimated to be &gt;80% closed. The
+                window where eyelids are estimated to be &gt;80% closed. PERCLOS
+                is a research measure of prolonged eyelid closure [5]; this
+                webcam approximation and its 80%/30-second settings are not
+                independently validated. The
                 prototype does not treat an industry threshold as a validated
                 fatigue or drowsiness decision boundary.
               </li>
@@ -188,9 +221,10 @@ export function MethodologyDrawer({ open, onClose }: MethodologyDrawerProps) {
               demographically validated. A 30-second resting calibration
               re-centers HR, RMSSD, and blink-rate inputs using local medians.
               The Cognitive Strain Index is 100 × (stress + fatigue
-              probabilities), not a diagnosis. UBFC-Phys and DROZY informed
-              feature/method exploration only; they are not loaded or used to
-              train this runtime model.
+              probabilities), not a diagnosis. The published UBFC-Phys [6] and
+              DROZY [7] datasets informed feature/method exploration only;
+              they are not bundled, loaded, or used to train this runtime
+              model.
             </p>
             <p className="text-slate-400">
               <strong>Validation &amp; signal equity:</strong> The benchmark
@@ -216,7 +250,7 @@ export function MethodologyDrawer({ open, onClose }: MethodologyDrawerProps) {
                 rel="noreferrer"
                 className="text-sky-300 underline"
               >
-                Nowara et al., CVPR Workshops 2020
+                Nowara et al., CVPR Workshops 2020 [9]
               </a>{" "}
               evaluated 73 people across more than 400 videos and reported
               substantially worse rPPG performance for the darkest studied
@@ -227,7 +261,7 @@ export function MethodologyDrawer({ open, onClose }: MethodologyDrawerProps) {
                 rel="noreferrer"
                 className="text-sky-300 underline"
               >
-                MMPD dataset (Tang et al., IEEE EMBC 2023)
+                MMPD dataset (Tang et al., IEEE EMBC 2023 [8])
               </a>{" "}
               includes 33 participants with Fitzpatrick types III–VI across
               varied lighting and motion. These sources informed pixel-selection
@@ -241,7 +275,7 @@ export function MethodologyDrawer({ open, onClose }: MethodologyDrawerProps) {
                 rel="noreferrer"
                 className="text-sky-300 underline"
               >
-                Bondarenko et al., npj Digital Medicine 2025
+                Bondarenko et al., npj Digital Medicine 2025 [10]
               </a>{" "}
               further documents demographic underrepresentation across public
               rPPG datasets.{" "}
@@ -251,18 +285,18 @@ export function MethodologyDrawer({ open, onClose }: MethodologyDrawerProps) {
                 rel="noreferrer"
                 className="text-sky-300 underline"
               >
-                Acharya et al., npj Digital Medicine 2025
+                Acharya et al., npj Digital Medicine 2025 [11]
               </a>{" "}
-              evaluated 45 participants under bright/dim conditions and across
-              54–141 BPM; results varied by method and rate, so those findings
-              do not establish this prototype&apos;s accuracy.{" "}
+              studied low illumination and elevated heart rates; the
+              condition-specific results do not establish this
+              prototype&apos;s accuracy.{" "}
               <a
                 href="https://doi.org/10.1109/TBME.2013.2266196"
                 target="_blank"
                 rel="noreferrer"
                 className="text-sky-300 underline"
               >
-                de Haan &amp; Jeanne, IEEE TBME 2013
+                de Haan &amp; Jeanne, IEEE TBME 2013 [3]
               </a>{" "}
               introduced the CHROM rPPG method; its published performance does
               not validate this implementation or its adaptive selection.
@@ -273,53 +307,190 @@ export function MethodologyDrawer({ open, onClose }: MethodologyDrawerProps) {
                 rel="noreferrer"
                 className="text-sky-300 underline"
               >
-                Di Lernia et al., Behavior Research Methods 2024
+                Di Lernia et al., Behavior Research Methods 2024 [12]
               </a>{" "}
-              studied uncontrolled webcam recordings and noted that available
-              demographic diversity did not support robust skin-tone subgroup
-              conclusions.
+              studied webcam recordings in online settings; that work does not
+              validate this implementation or establish its subgroup accuracy.
             </p>
             <p className="text-slate-400">
-              <strong>AI/SI disclosure:</strong> MediaPipe FaceLandmarker
-              performs browser-side face landmarking; TensorFlow.js runs the
-              small classifier on-device; GitHub Copilot was used for planning
-              and coding assistance, with project changes reviewed and tested.
+              <strong>AI/SI disclosure:</strong> MediaPipe FaceLandmarker [13]
+              performs browser-side face landmarking; TensorFlow.js [14] runs
+              the small classifier on-device; GitHub Copilot [15] was used for
+              planning and coding assistance, with project changes reviewed and tested.
               The contextual coach is a deterministic, browser-side rule-based
               explanation. No remote AI provider is configured, and no
               physiological data is sent to a server.
             </p>
-            <ul className="list-disc space-y-1 pl-5 text-sky-300">
+          </section>
+
+          <section aria-labelledby="science-references" className="space-y-3">
+            <h3
+              id="science-references"
+              className="text-sm font-semibold text-slate-100"
+            >
+              References &amp; implementation provenance
+            </h3>
+            <p className="text-xs text-slate-400">
+              Bracketed numbers above link claims to the sources below. Papers
+              informed method selection and limitations; they do not validate
+              this app or its custom thresholds. Items 13–15 document software
+              and tool provenance, not biomedical evidence.
+            </p>
+            <ol className="list-decimal space-y-2 pl-5 text-xs text-slate-400">
               <li>
-                <a
-                  href="https://developers.google.com/mediapipe/solutions/vision/face_landmarker/web_js"
-                  target="_blank"
-                  rel="noreferrer"
-                  className="underline"
-                >
-                  MediaPipe Face Landmarker for Web
+                Verkruysse W, Svaasand LO, Nelson JS. Remote plethysmographic
+                imaging using ambient light. <em>Optics Express</em>.
+                2008;16(26):21434–21445.{" "}
+                <a className="text-sky-300 underline" href="https://doi.org/10.1364/OE.16.021434" target="_blank" rel="noreferrer">
+                  doi:10.1364/OE.16.021434
                 </a>
+                .
               </li>
               <li>
-                <a
-                  href="https://www.tensorflow.org/js"
-                  target="_blank"
-                  rel="noreferrer"
-                  className="underline"
-                >
-                  TensorFlow.js
+                Wang W, den Brinker AC, Stuijk S, de Haan G. Algorithmic
+                principles of remote-PPG. <em>IEEE Transactions on Biomedical
+                Engineering</em>. 2017;64(7):1479–1491.{" "}
+                <a className="text-sky-300 underline" href="https://doi.org/10.1109/TBME.2016.2609282" target="_blank" rel="noreferrer">
+                  doi:10.1109/TBME.2016.2609282
                 </a>
+                .
               </li>
               <li>
-                <a
-                  href="https://docs.github.com/en/copilot/about-github-copilot/what-is-github-copilot"
-                  target="_blank"
-                  rel="noreferrer"
-                  className="underline"
-                >
-                  GitHub Copilot
+                de Haan G, Jeanne V. Robust pulse rate from chrominance-based
+                rPPG. <em>IEEE Transactions on Biomedical Engineering</em>.
+                2013;60(10):2878–2886.{" "}
+                <a className="text-sky-300 underline" href="https://doi.org/10.1109/TBME.2013.2266196" target="_blank" rel="noreferrer">
+                  doi:10.1109/TBME.2013.2266196
                 </a>
+                .
               </li>
-            </ul>
+              <li>
+                Malik M, Bigger JT, Camm AJ, et al. Heart rate variability:
+                standards of measurement, physiological interpretation, and
+                clinical use. <em>European Heart Journal</em>. 1996;17(3):354–381.{" "}
+                <a className="text-sky-300 underline" href="https://doi.org/10.1093/oxfordjournals.eurheartj.a014868" target="_blank" rel="noreferrer">
+                  doi:10.1093/oxfordjournals.eurheartj.a014868
+                </a>
+                .
+              </li>
+              <li>
+                Dinges DF, Grace R. PERCLOS, a valid psychophysiological
+                measure of alertness as assessed by psychomotor vigilance.
+                U.S. Department of Transportation report, 1998.{" "}
+                <a className="text-sky-300 underline" href="https://rosap.ntl.bts.gov/view/dot/113" target="_blank" rel="noreferrer">
+                  Report record
+                </a>
+                .
+              </li>
+              <li>
+                Sabour RM, Benezeth Y, de Oliveira P, Chappé J, Yang F.
+                UBFC-Phys: A multimodal database for psychophysiological studies
+                of social stress. <em>IEEE Transactions on Affective Computing</em>.
+                2021;14(1):622–636.{" "}
+                <a className="text-sky-300 underline" href="https://doi.org/10.1109/TAFFC.2021.3056960" target="_blank" rel="noreferrer">
+                  doi:10.1109/TAFFC.2021.3056960
+                </a>
+                .
+              </li>
+              <li>
+                Massoz Q, Langohr T, François C, Verly JG. The ULg multimodality
+                drowsiness database (called DROZY) and examples of use. In:
+                <em> IEEE Winter Conference on Applications of Computer Vision</em>.
+                2016.{" "}
+                <a className="text-sky-300 underline" href="https://doi.org/10.1109/WACV.2016.7477715" target="_blank" rel="noreferrer">
+                  doi:10.1109/WACV.2016.7477715
+                </a>
+                .
+              </li>
+              <li>
+                Tang J, Chen K, Wang Y, et al. MMPD: Multi-Domain Mobile Video
+                Physiology Dataset. In: <em>IEEE Engineering in Medicine and
+                Biology Conference</em>. 2023.{" "}
+                <a className="text-sky-300 underline" href="https://doi.org/10.1109/EMBC40787.2023.10340857" target="_blank" rel="noreferrer">
+                  doi:10.1109/EMBC40787.2023.10340857
+                </a>
+                .
+              </li>
+              <li>
+                Nowara EM, McDuff D, Veeraraghavan A. A meta-analysis of the
+                impact of skin tone and gender on non-contact photoplethysmography
+                measurements. In: <em>IEEE/CVF Conference on Computer Vision
+                and Pattern Recognition Workshops</em>. 2020:1148–1155.{" "}
+                <a className="text-sky-300 underline" href="https://doi.org/10.1109/CVPRW50498.2020.00150" target="_blank" rel="noreferrer">
+                  doi:10.1109/CVPRW50498.2020.00150
+                </a>
+                .
+              </li>
+              <li>
+                Bondarenko M, Menon C, Elgendi M. Demographic bias in public
+                remote photoplethysmography datasets. <em>npj Digital Medicine</em>.
+                2025.{" "}
+                <a className="text-sky-300 underline" href="https://doi.org/10.1038/s41746-025-01973-9" target="_blank" rel="noreferrer">
+                  doi:10.1038/s41746-025-01973-9
+                </a>
+                .
+              </li>
+              <li>
+                Acharya B, Saakyan W, Hammer B, Drimalla H. The reliability of
+                remote photoplethysmography under low illumination and elevated
+                heart rates. <em>npj Digital Medicine</em>. 2025.{" "}
+                <a className="text-sky-300 underline" href="https://doi.org/10.1038/s41746-025-02192-y" target="_blank" rel="noreferrer">
+                  doi:10.1038/s41746-025-02192-y
+                </a>
+                .
+              </li>
+              <li>
+                Di Lernia D, et al. Remote photoplethysmography (rPPG) in the
+                wild: Remote heart rate imaging via online webcams.
+                <em> Behavior Research Methods</em>. 2024;56:6904–6914.{" "}
+                <a className="text-sky-300 underline" href="https://doi.org/10.3758/s13428-024-02398-0" target="_blank" rel="noreferrer">
+                  doi:10.3758/s13428-024-02398-0
+                </a>
+                .
+              </li>
+              <li>
+                Google AI Edge. MediaPipe Face Landmarker for Web.{" "}
+                <a className="text-sky-300 underline" href="https://developers.google.com/mediapipe/solutions/vision/face_landmarker/web_js" target="_blank" rel="noreferrer">
+                  Documentation
+                </a>
+                .
+              </li>
+              <li>
+                TensorFlow.js.{" "}
+                <a className="text-sky-300 underline" href="https://www.tensorflow.org/js" target="_blank" rel="noreferrer">
+                  Project documentation
+                </a>
+                .
+              </li>
+              <li>
+                GitHub. About GitHub Copilot.{" "}
+                <a className="text-sky-300 underline" href="https://docs.github.com/en/copilot/about-github-copilot/what-is-github-copilot" target="_blank" rel="noreferrer">
+                  Documentation
+                </a>
+                .
+              </li>
+              <li>
+                Google AI Edge. MediaPipe Face Landmarker for Web.{" "}
+                <a className="text-sky-300 underline" href="https://developers.google.com/mediapipe/solutions/vision/face_landmarker/web_js" target="_blank" rel="noreferrer">
+                  Documentation
+                </a>
+                .
+              </li>
+              <li>
+                TensorFlow.js.{" "}
+                <a className="text-sky-300 underline" href="https://www.tensorflow.org/js" target="_blank" rel="noreferrer">
+                  Project documentation
+                </a>
+                .
+              </li>
+              <li>
+                GitHub. About GitHub Copilot.{" "}
+                <a className="text-sky-300 underline" href="https://docs.github.com/en/copilot/about-github-copilot/what-is-github-copilot" target="_blank" rel="noreferrer">
+                  Documentation
+                </a>
+                .
+              </li>
+            </ol>
           </section>
         </div>
       </div>

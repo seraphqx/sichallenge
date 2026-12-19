@@ -6,15 +6,15 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "NeuroPulse Lab — On-Device rPPG Vagal Tone & Cognitive Load Monitor",
+  title: "NeuroPulse — A Local Study & Wellness Companion",
   description:
-    "100% browser-based contactless optical biosensing using MediaPipe Face Landmarker, POS rPPG signal processing, and TensorFlow.js cognitive state inference.",
+    "A browser-local study companion for wellness check-ins, focused study blocks, and gentle break reminders.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html lang="en" className="dark h-full antialiased">
-      <body className="min-h-full bg-[#0B0F17] text-slate-100 font-sans selection:bg-emerald-500/30 selection:text-emerald-200">
+    <html lang="en" className="h-full antialiased">
+      <body className="min-h-full bg-[#f4efe5] font-sans text-[#29251f] selection:bg-emerald-200 selection:text-emerald-950">
         {children}
       </body>
     </html>

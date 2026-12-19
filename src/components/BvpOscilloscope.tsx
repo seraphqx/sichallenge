@@ -232,7 +232,7 @@ export function BvpOscilloscope({
             </strong>
           </span>
           <span>
-            Confidence:{" "}
+            Signal quality:{" "}
             <strong
               className={
                 signalQualityPercent >= 60

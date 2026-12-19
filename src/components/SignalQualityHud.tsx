@@ -133,6 +133,24 @@ export function SignalQualityHud({
         </div>
       )}
 
+      {mode === "webcam" && gate.signalUsable && !gate.passed && (
+        <div className="mt-3 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-[10px] leading-relaxed text-slate-300">
+          <strong className="text-amber-200">
+            Try improving the next sample
+          </strong>
+          <p className="mt-1">
+            {gate.lightingCondition === "dim"
+              ? "Use steady, diffuse light in front of you and avoid a bright window behind you. The optional Screen Fill Light can help."
+              : gate.lightingCondition === "bright"
+                ? "Reduce direct glare or strong backlight and use even light on your face."
+                : "Use even light from in front of you; avoid strong backlight or glare."}{" "}
+            Center your face comfortably in the frame, sit still, and allow time
+            for another stable window. This score reflects the captured signal,
+            not your skin tone or the probability that a BPM value is correct.
+          </p>
+        </div>
+      )}
+
       {mode === "webcam" && (
         <div className="mt-3 rounded-lg border border-slate-800 bg-[#070b15] p-3">
           <div className="mb-2 flex items-center justify-between gap-2">
