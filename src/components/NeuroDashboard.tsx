@@ -96,6 +96,7 @@ import { SessionAnalyticsPanel } from "./SessionAnalyticsPanel";
 import { SignalQualityHud } from "./SignalQualityHud";
 import { ValidationBenchmarkPanel } from "./ValidationBenchmarkPanel";
 import { ContextualVitalsCoach } from "./ContextualVitalsCoach";
+import { ScreenStudyTutor } from "./ScreenStudyTutor";
 
 const INITIAL_TELEMETRY: DspTelemetry = {
   bpm: 0,
@@ -173,6 +174,7 @@ export function NeuroDashboard() {
   const [tfReady, setTfReady] = useState(false);
   const [screenFillLight, setScreenFillLight] = useState(false);
   const [darkMode, setDarkMode] = useState(false);
+  const [localTutorClearRequest, setLocalTutorClearRequest] = useState(0);
 
   // Study Companion state: alerts, chimes, background timer, and local session analytics
   const [studySeconds, setStudySeconds] = useState(0);
@@ -971,13 +973,14 @@ export function NeuroDashboard() {
     if (
       typeof window !== "undefined" &&
       !window.confirm(
-        "Clear this page's in-memory health readings, baseline, study history, and validation entries, and stop the webcam? Downloaded exports are files you manage separately."
+        "Clear in-memory health readings, baseline, study history, validation entries, shared-screen text, and saved tutor flashcards, and stop the webcam and screen share? Downloaded exports and the optional cached model are managed separately."
       )
     ) {
       return;
     }
 
     switchMode("demo");
+    setLocalTutorClearRequest((request) => request + 1);
     workerRef.current?.postMessage({ type: "reset" });
     ocularTrackerRef.current.reset();
     synthGenRef.current.reset();
@@ -1124,6 +1127,12 @@ export function NeuroDashboard() {
     signalGate.signalUsable &&
     telemetry.bpm > 0 &&
     telemetry.rmssd > 0;
+  const tutorStressHigh =
+    liveMeasurementReady &&
+    signalGate.passed &&
+    prediction !== null &&
+    prediction.cognitiveStrainIndex >= 60 &&
+    (prediction.state === "stress" || prediction.state === "fatigue");
   const inferenceReady = mode === "webcam" && signalGate.passed;
   const cameraFramingReady =
     mode === "webcam" &&
@@ -1695,6 +1704,18 @@ export function NeuroDashboard() {
             </p>
           </div>
         </section>
+
+        <ScreenStudyTutor
+          stressHigh={tutorStressHigh}
+          signalReady={liveMeasurementReady && signalGate.passed}
+          strainScore={
+            liveMeasurementReady && signalGate.passed
+              ? prediction?.cognitiveStrainIndex ?? null
+              : null
+          }
+          studySeconds={studySeconds}
+          clearRequest={localTutorClearRequest}
+        />
 
         {/* Background Study Companion Alert Toast */}
         {activeAlertToast && (

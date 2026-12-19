@@ -66,16 +66,21 @@ export function MethodologyDrawer({
             <p className="mt-1.5 text-slate-300">
               Webcam frames, facial landmarks, POS signal processing, and
               TensorFlow.js inference run locally in browser memory. Video and
-              facial geometry are never stored or transmitted. The contextual
-              coach also uses local rules; no biometrics are sent to any AI
-              provider.               Session summaries, calibration values, and research rows stay in
-              page memory only; use &ldquo;Clear session data&rdquo; to stop the
-              camera and clear those active readings and histories. The app
-              does not write health information to browser storage. Downloaded
-              reports are files you manage separately. Loading this application can still request
-              its same-origin JavaScript, WASM, and model assets. This is an
-              educational/general wellness prototype, not a medical diagnostic
-              device.
+              facial geometry are never stored or transmitted. Screen sharing
+              is separately initiated by the user; screen frames and OCR text
+              are processed locally and held in page memory only, then cleared
+              when sharing stops. If the optional WebGPU tutor is enabled,
+              prompts are evaluated by a downloaded in-browser model. Model
+              files are downloaded from the model host and cached in IndexedDB
+              only after the user chooses to load it; screen text, prompts, and
+              biometrics are not uploaded. Generated flashcards contain only
+              question-and-answer text and are saved in localStorage until the
+              user deletes them. Use &ldquo;Clear session data&rdquo; to stop
+              capture and clear current readings, screen text, and saved tutor
+              cards. The optional model cache can be deleted separately from
+              the tutor panel. Downloaded reports are files you manage
+              separately. This is an educational/general wellness prototype,
+              not a medical diagnostic device.
             </p>
           </section>
 
@@ -316,10 +321,27 @@ export function MethodologyDrawer({
               <strong>AI/SI disclosure:</strong> MediaPipe FaceLandmarker [13]
               performs browser-side face landmarking; TensorFlow.js [14] runs
               the small classifier on-device; GitHub Copilot [15] was used for
-              planning and coding assistance, with project changes reviewed and tested.
-              The contextual coach is a deterministic, browser-side rule-based
-              explanation. No remote AI provider is configured, and no
-              physiological data is sent to a server.
+              planning and coding assistance, with project changes reviewed and
+              tested. The contextual coach is a deterministic, browser-side
+              rule-based explanation. No remote AI inference provider is
+              configured, and no physiological data is sent to a server.
+            </p>
+            <p className="text-slate-400">
+              <strong>Screen study tutor:</strong> Tesseract.js OCR [16] runs
+              with worker, WASM, and English language assets served from this
+              application&apos;s own origin. Screen capture requires a user
+              gesture and can be stopped at any time. The optional WebLLM
+              browser runtime [17] downloads model files only after the user
+              opts in; local prompts are evaluated in WebGPU and never
+              transmitted. Only model files are downloaded from the Hugging
+              Face model repository. OCR text is not retained after capture
+              stops.
+              Flashcards contain generated question-and-answer content only,
+              persist locally in localStorage, and have individual and
+              clear-all deletion controls. The adaptive tutor trigger requires
+              a gate-passed live estimate in a stress/fatigue state with a
+              strain index of at least 60; that cutoff is an unvalidated
+              prototype rule, not a clinical threshold.
             </p>
           </section>
 
@@ -333,7 +355,7 @@ export function MethodologyDrawer({
             <p className="text-xs text-slate-400">
               Bracketed numbers above link claims to the sources below. Papers
               informed method selection and limitations; they do not validate
-              this app or its custom thresholds. Items 13–15 document software
+              this app or its custom thresholds. Items 13–17 document software
               and tool provenance, not biomedical evidence.
             </p>
             <ol className="list-decimal space-y-2 pl-5 text-xs text-slate-400">
@@ -470,23 +492,18 @@ export function MethodologyDrawer({
                 .
               </li>
               <li>
-                Google AI Edge. MediaPipe Face Landmarker for Web.{" "}
-                <a className="text-sky-300 underline" href="https://developers.google.com/mediapipe/solutions/vision/face_landmarker/web_js" target="_blank" rel="noreferrer">
-                  Documentation
+                Tesseract.js. JavaScript OCR library and WebAssembly engine.
+                Project documentation.{" "}
+                <a className="text-sky-300 underline" href="https://github.com/naptha/tesseract.js" target="_blank" rel="noreferrer">
+                  github.com/naptha/tesseract.js
                 </a>
                 .
               </li>
               <li>
-                TensorFlow.js.{" "}
-                <a className="text-sky-300 underline" href="https://www.tensorflow.org/js" target="_blank" rel="noreferrer">
-                  Project documentation
-                </a>
-                .
-              </li>
-              <li>
-                GitHub. About GitHub Copilot.{" "}
-                <a className="text-sky-300 underline" href="https://docs.github.com/en/copilot/about-github-copilot/what-is-github-copilot" target="_blank" rel="noreferrer">
-                  Documentation
+                MLC. WebLLM: high-performance in-browser LLM inference engine.
+                Project documentation.{" "}
+                <a className="text-sky-300 underline" href="https://github.com/mlc-ai/web-llm" target="_blank" rel="noreferrer">
+                  github.com/mlc-ai/web-llm
                 </a>
                 .
               </li>

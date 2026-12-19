@@ -210,6 +210,15 @@ select {
   background-color: rgba(117, 62, 57, 0.42) !important;
 }
 
+.np-app[data-theme="dark"] .np-local-tutor [class*="bg-stone-"] {
+  background-color: #202630 !important;
+}
+
+.np-app[data-theme="dark"] .np-local-tutor [class*="text-slate-500"],
+.np-app[data-theme="dark"] .np-local-tutor [class*="text-slate-600"] {
+  color: #c0b9ad !important;
+}
+
 .np-app[data-theme="dark"] [class*="text-emerald-"],
 .np-app[data-theme="dark"] [class*="text-emerald-950"] {
   color: #a7e5c4 !important;
