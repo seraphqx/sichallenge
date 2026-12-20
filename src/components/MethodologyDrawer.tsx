@@ -73,14 +73,15 @@ export function MethodologyDrawer({
               prompts are evaluated by a downloaded in-browser model. Model
               files are downloaded from the model host and cached in IndexedDB
               only after the user chooses to load it; screen text, prompts, and
-              biometrics are not uploaded. Generated flashcards contain only
-              question-and-answer text and are saved in localStorage until the
-              user deletes them. Use &ldquo;Clear session data&rdquo; to stop
-              capture and clear current readings, screen text, and saved tutor
-              cards. The optional model cache can be deleted separately from
-              the tutor panel. Downloaded reports are files you manage
-              separately. This is an educational/general wellness prototype,
-              not a medical diagnostic device.
+              biometrics are not uploaded. Manually written and generated
+              flashcards, including their review schedule, are saved in
+              localStorage until the user deletes them. Study goals and
+              checklists remain in page memory. Use &ldquo;Clear session
+              data&rdquo; to stop capture and clear current readings, screen
+              text, and saved tutor cards. The optional model cache can be
+              deleted separately from the tutor panel. Downloaded reports are
+              files you manage separately. This is an educational/general
+              wellness prototype, not a medical diagnostic device.
             </p>
           </section>
 
