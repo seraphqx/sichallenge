@@ -973,7 +973,7 @@ export function NeuroDashboard() {
     if (
       typeof window !== "undefined" &&
       !window.confirm(
-        "Clear in-memory health readings, baseline, study history, validation entries, shared-screen text, and saved tutor flashcards, and stop the webcam and screen share? Downloaded exports and the optional cached model are managed separately."
+        "Clear in-memory health readings, baseline, study history, validation entries, task queue, shared-screen text, and saved tutor flashcards, and stop the webcam and screen share? Downloaded exports and the optional cached model are managed separately."
       )
     ) {
       return;
