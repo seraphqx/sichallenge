@@ -1,5 +1,12 @@
 export type RecallRating = "again" | "got-it";
 
+export interface StudyTask {
+  id: string;
+  title: string;
+  dueDate: string;
+  estimatedMinutes: number;
+}
+
 const DAY_MS = 24 * 60 * 60 * 1_000;
 
 export function getNextReviewAt(
@@ -39,4 +46,26 @@ export function createRuleBasedStudyPlan(
     `Study ${workChunk}, then explain the key idea in your own words before checking your notes.`,
     "Close your notes and retrieve the main points; mark one question or flashcard to revisit later.",
   ];
+}
+
+export function createRuleBasedRecallCard(topic: string): {
+  question: string;
+  answer: string;
+} {
+  const cleanTopic = topic.replace(/\s+/g, " ").trim().slice(0, 120);
+  if (!cleanTopic) return { question: "", answer: "" };
+
+  return {
+    question: `Without looking at your notes, explain the key idea behind ${cleanTopic}.`,
+    answer:
+      "Compare your explanation with your notes or textbook, then correct any missing or inaccurate details.",
+  };
+}
+
+export function rankStudyTasks(tasks: readonly StudyTask[]): StudyTask[] {
+  return [...tasks].sort(
+    (first, second) =>
+      first.dueDate.localeCompare(second.dueDate) ||
+      first.estimatedMinutes - second.estimatedMinutes
+  );
 }
